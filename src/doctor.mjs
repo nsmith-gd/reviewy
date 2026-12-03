@@ -1,4 +1,4 @@
-// `debrief doctor` (design §14): check every dependency and print the install command for what's missing.
+// `debrief doctor`: check every dependency and print the install command for what's missing.
 // `debrief whisper install` downloads the default model and the Silero VAD model (and, on Windows, whisper.cpp).
 import { createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -32,7 +32,8 @@ async function version(cmd, args = ['-version']) {
   }
 }
 
-export async function doctor({ deep = false } = {}) {
+/** Every dependency as {ok: true|false|'warn', name, detail, hint}. Used by `debrief doctor` and the app's setup check. */
+export async function checks({ deep = false } = {}) {
   const cfg = loadConfig();
   const rows = [];
   const add = (ok, name, detail, hint) => rows.push({ ok, name, detail, hint });
@@ -72,10 +73,11 @@ export async function doctor({ deep = false } = {}) {
       add(false, 'Claude Code login', err.message.split('\n')[0], 'Run `claude` once and log in, or set up claudeProfiles in the config.');
     }
   }
+  return rows;
+}
 
-  const paired = Boolean(cfg.hubUrl && (cfg.tokens?.[cfg.hubUrl] || cfg.token));
-  add(cfg.hubUrl ? (paired ? true : 'warn') : 'warn', 'Hub', cfg.hubUrl ? `${cfg.hubUrl}${paired ? ' (paired)' : ' (not paired yet)'}` : 'not set (fine for solo mode)', cfg.hubUrl ? (paired ? null : 'debrief worker, then /debrief link code:<code> in Discord') : 'debrief worker --hub wss://<your hub>');
-
+export async function doctor({ deep = false } = {}) {
+  const rows = await checks({ deep });
   for (const r of rows) {
     const icon = r.ok === true ? '✅' : r.ok === 'warn' ? '⚠️ ' : '❌';
     console.log(`${icon} ${r.name.padEnd(22)} ${r.detail}`);

@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Debrief</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --panel: #ffffff; --panel-2: #eef0f3; --text: #1f2328; --muted: #5f6672; --line: #d9dde3;
+    --accent: #5865f2; --accent-text: #ffffff; --good: #1f8a4c; --bad: #c8333b; --warn: #a76a00; --code: #f6f7f9;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1e1f22; --panel: #2b2d31; --panel-2: #232428; --text: #e6e7ea; --muted: #a1a5ad; --line: #3a3c42;
+      --accent: #6c78ff; --accent-text: #ffffff; --good: #4ccb7f; --bad: #ff6b72; --warn: #f0b232; --code: #1b1c1f; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 28px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  label { display: block; font-weight: 600; font-size: 13px; margin: 0 0 6px; }
+  .hint { color: var(--muted); font-weight: 400; }
+  input[type=text], textarea, select { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: inherit; }
+  textarea { min-height: 64px; resize: vertical; }
+  input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .field { margin-bottom: 12px; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 8px; padding: 9px 16px; cursor: pointer; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); }
+  button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.small { padding: 5px 10px; font-size: 13px; }
+  .err { color: var(--bad); margin-top: 8px; white-space: pre-wrap; }
+  .bar { height: 8px; background: var(--panel-2); border-radius: 99px; overflow: hidden; margin: 10px 0 6px; }
+  .bar > div { height: 100%; background: var(--accent); width: 0; transition: width .4s; }
+  .bar.busy > div { width: 30% !important; animation: slide 1.4s ease-in-out infinite; }
+  @keyframes slide { from { margin-left: -30%; } to { margin-left: 100%; } }
+  .trail { color: var(--muted); font-size: 13px; }
+  .trail b { color: var(--text); }
+  .msg { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 12px; overflow: hidden; }
+  .msg header { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: var(--panel-2); font-size: 13px; color: var(--muted); }
+  .msg pre { margin: 0; padding: 12px; background: var(--code); white-space: pre-wrap; word-break: break-word; font: 13px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; max-height: 420px; overflow: auto; }
+  .preview { padding: 12px 14px; font-size: 15px; line-height: 1.4; max-height: 520px; overflow: auto; }
+  .preview h2 { font-size: 20px; margin: 4px 0; } .preview h3 { font-size: 16px; margin: 12px 0 4px; }
+  .preview small { display: block; color: var(--muted); font-size: 12px; }
+  .preview p { margin: 2px 0; } .preview .li { position: relative; padding-left: 18px; margin: 1px 0; }
+  .preview .li::before { content: "•"; position: absolute; left: 4px; color: var(--muted); }
+  .preview .li.l1 { margin-left: 18px; } .preview .li.l1::before { content: "◦"; }
+  .preview a { color: var(--accent); text-decoration: none; } .preview code { background: var(--code); padding: 1px 4px; border-radius: 4px; font-size: 13px; }
+  .gap { height: 10px; }
+  .frames { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
+  .frame { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel-2); cursor: pointer; padding: 0; text-align: left; font-weight: 400; }
+  .frame img { width: 100%; display: block; aspect-ratio: 16/9; object-fit: cover; }
+  .frame span { display: block; padding: 6px 8px; font-size: 12px; color: var(--muted); }
+  details summary { cursor: pointer; font-weight: 600; }
+  .list a { display: flex; justify-content: space-between; gap: 12px; padding: 8px 4px; border-bottom: 1px solid var(--line); color: var(--text); text-decoration: none; }
+  .list a:hover { background: var(--panel-2); }
+  .list .when { color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .checks li { margin: 4px 0; }
+  .checks code { background: var(--code); padding: 2px 6px; border-radius: 4px; user-select: all; }
+  .ok { color: var(--good); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+  .hidden { display: none !important; }
+  .note { background: var(--panel-2); border-left: 3px solid var(--warn); padding: 8px 12px; border-radius: 4px; margin-bottom: 12px; font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Debrief</h1>
+  <p class="sub">Paste a YouTube or Google Drive video. Get review notes ready to paste into Discord.</p>
+
+  <section id="setup" class="panel hidden">
+    <h2>Finish setting up</h2>
+    <p class="hint">Run these in a terminal, then <button class="small" id="recheck">Check again</button></p>
+    <ul class="checks" id="checklist"></ul>
+  </section>
+
+  <section class="panel">
+    <form id="form">
+      <div class="field">
+        <label for="url">Video link</label>
+        <input type="text" id="url" placeholder="https://youtu.be/…  or  https://drive.google.com/file/d/…" autocomplete="off" autofocus>
+      </div>
+      <div class="field">
+        <label for="context">What should the review focus on? <span class="hint">(optional)</span></label>
+        <textarea id="context" placeholder="e.g. First pass on the camp 3 combat. Is the parry readable?"></textarea>
+      </div>
+      <div class="row">
+        <button class="primary" id="go" type="submit">Review</button>
+        <span class="hint">Ctrl+Enter</span>
+      </div>
+      <div class="err" id="formErr"></div>
+    </form>
+  </section>
+
+  <section id="job" class="panel hidden">
+    <div class="row" style="justify-content: space-between">
+      <h2 id="jobTitle" style="margin:0">Review</h2>
+      <button class="small" id="cancel">Cancel</button>
+    </div>
+    <div class="bar" id="bar"><div></div></div>
+    <div class="trail" id="trail"></div>
+    <div class="err" id="jobErr"></div>
+  </section>
+
+  <section id="result" class="hidden">
+    <div class="panel">
+      <div class="row" style="justify-content: space-between; margin-bottom: 10px">
+        <h2 id="resTitle" style="margin:0">Discord note</h2>
+        <button class="small" id="rawToggle">Show markdown</button>
+      </div>
+      <div id="notes"></div>
+      <div id="msgs"></div>
+    </div>
+    <div class="panel" id="framesPanel">
+      <h2>Key frames <span class="hint">(click to copy, then paste into Discord)</span></h2>
+      <div class="frames" id="frames"></div>
+    </div>
+    <div class="panel">
+      <details><summary>Transcript</summary><pre id="transcript" style="white-space: pre-wrap; font-size: 13px"></pre></details>
+    </div>
+  </section>
+
+  <section class="panel">
+    <details id="settingsBox">
+      <summary>Settings</summary>
+      <div style="margin-top: 12px">
+        <div class="field">
+          <label for="glossary">Names and terms <span class="hint">(comma separated: characters, places, mechanics, so they're spelled right)</span></label>
+          <input type="text" id="glossary" placeholder="ZQuest, Spittoony, parry window">
+        </div>
+        <div class="field">
+          <label for="projectName">Project name <span class="hint">(optional)</span></label>
+          <input type="text" id="projectName">
+        </div>
+        <div class="row field">
+          <div style="flex:1; min-width: 180px">
+            <label for="model">Claude model</label>
+            <select id="model"><option value="sonnet">Sonnet (default)</option><option value="opus">Opus (slower, deeper)</option><option value="haiku">Haiku (fastest)</option></select>
+          </div>
+          <div style="flex:1; min-width: 180px">
+            <label for="limit">Discord message size</label>
+            <select id="limit"><option value="2000">2,000 characters</option><option value="4000">4,000 (Nitro)</option></select>
+          </div>
+        </div>
+        <button class="small" id="save">Save settings</button>
+      </div>
+    </details>
+  </section>
+
+  <section class="panel">
+    <h2>Recent reviews</h2>
+    <div class="list" id="recent"><p class="hint">None yet.</p></div>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const STAGES = [['downloading', 'Downloading'], ['transcribing', 'Transcribing'], ['frames', 'Pulling frames'], ['reviewing', 'Claude is reviewing']];
+let current = null;
+let source = null;
+let messages = [];
+let showRaw = false;
+
+/** Just enough of Discord's markdown to preview what the note will look like once posted. */
+function discordPreview(md) {
+  const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const inline = (t) => esc(t)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\[([^\]]+)\]\(&lt;(https?:\/\/[^\s]+?)&gt;\)/g, (m, a, u) => `<a href="${u}" target="_blank" rel="noopener">${a}</a>`)
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (m, a, u) => `<a href="${u}" target="_blank" rel="noopener">${a}</a>`)
+    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+    .replace(/\*([^*]+)\*/g, '<i>$1</i>');
+  return md.split('\n').map((line) => {
+    let m;
+    if ((m = line.match(/^## (.*)/))) return `<h2>${inline(m[1])}</h2>`;
+    if ((m = line.match(/^### (.*)/))) return `<h3>${inline(m[1])}</h3>`;
+    if ((m = line.match(/^-# (.*)/))) return `<small>${inline(m[1])}</small>`;
+    if ((m = line.match(/^( *)- (.*)/))) return `<div class="li ${m[1].length ? 'l1' : ''}">${inline(m[2])}</div>`;
+    if (!line.trim()) return '<div class="gap"></div>';
+    return `<p>${inline(line)}</p>`;
+  }).join('');
+}
+
+function toast(text) {
+  const t = $('toast');
+  t.textContent = text;
+  t.classList.add('show');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.remove('show'), 1600);
+}
+
+async function api(path, body) {
+  const res = await fetch(`/api/${path}`, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+  return data;
+}
+
+async function copyText(text, label = 'Copied') {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.append(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  }
+  toast(label);
+}
+
+async function copyImage(src) {
+  const png = fetch(src).then((r) => r.blob()).then((blob) => createImageBitmap(blob)).then((bmp) => {
+    const c = document.createElement('canvas');
+    c.width = bmp.width;
+    c.height = bmp.height;
+    c.getContext('2d').drawImage(bmp, 0, 0);
+    return new Promise((res) => c.toBlob(res, 'image/png'));
+  });
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+    toast('Image copied. Paste it into Discord.');
+  } catch {
+    window.open(src, '_blank');
+  }
+}
+
+async function loadChecks(fresh) {
+  try {
+    const rows = await api(`checks${fresh ? '?fresh=1' : ''}`);
+    const bad = rows.filter((r) => r.ok !== true && r.hint);
+    $('setup').classList.toggle('hidden', !rows.some((r) => r.ok === false));
+    $('checklist').innerHTML = '';
+    for (const r of bad) {
+      const li = document.createElement('li');
+      li.innerHTML = `<span class="${r.ok === false ? 'bad' : 'warn'}">${r.ok === false ? '✗' : '!'}</span> <b></b>: <code></code>`;
+      li.querySelector('b').textContent = r.name;
+      li.querySelector('code').textContent = r.hint;
+      $('checklist').append(li);
+    }
+  } catch {}
+}
+
+async function loadSettings() {
+  const s = await api('settings');
+  $('glossary').value = (s.glossary || []).join(', ');
+  $('projectName').value = s.projectName || '';
+  $('model').value = s.model || 'sonnet';
+  $('limit').value = String(s.messageLimit || 2000);
+}
+
+async function loadRecent() {
+  const list = await api('reviews');
+  const box = $('recent');
+  box.innerHTML = list.length ? '' : '<p class="hint">None yet.</p>';
+  for (const r of list) {
+    const a = document.createElement('a');
+    a.href = `#${r.id}`;
+    const when = new Date(r.when).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    a.innerHTML = '<span class="t"></span><span class="when"></span>';
+    a.querySelector('.t').textContent = r.title + (r.status !== 'done' ? ` (${r.status})` : '');
+    a.querySelector('.when').textContent = when;
+    box.append(a);
+  }
+}
+
+function showJob(s) {
+  $('job').classList.toggle('hidden', s.status === 'done');
+  $('jobTitle').textContent = s.title || 'Reviewing…';
+  $('cancel').classList.toggle('hidden', !['queued', 'running'].includes(s.status));
+  $('jobErr').textContent = s.status === 'failed' ? s.error : s.status === 'cancelled' ? 'Cancelled.' : '';
+  const bar = $('bar');
+  const idx = STAGES.findIndex(([k]) => k === s.stage);
+  if (s.status === 'queued') {
+    $('trail').textContent = s.position > 0 ? `Waiting for ${s.position} review(s) ahead of it` : 'Starting…';
+  } else if (s.status === 'running') {
+    const label = s.text || (STAGES[idx] || [, s.stage])[1];
+    const pct = s.pct > 0 && s.pct < 1 ? ` ${Math.round(s.pct * 100)}%` : '';
+    $('trail').innerHTML = `<div><b></b></div><div>${STAGES.map(([k, l], i) => (i === idx ? `<b>${l}</b>` : l)).join(' → ')}</div>`;
+    $('trail').querySelector('b').textContent = label + pct;
+  } else {
+    $('trail').textContent = '';
+  }
+  const overall = idx < 0 ? 0 : (idx + (s.pct > 0 && s.pct < 1 ? s.pct : 0)) / STAGES.length;
+  bar.classList.toggle('busy', s.status === 'running' && (s.stage === 'reviewing' || !(s.pct > 0)) && idx !== 0);
+  bar.firstElementChild.style.width = `${Math.round(overall * 100)}%`;
+  bar.classList.toggle('hidden', !['queued', 'running'].includes(s.status));
+  if (s.status === 'done' && s.result) showResult(s.result);
+  if (['done', 'failed', 'cancelled'].includes(s.status)) {
+    $('go').disabled = false;
+    loadRecent();
+  }
+}
+
+function showResult(r) {
+  messages = r.messages;
+  $('result').classList.remove('hidden');
+  $('resTitle').textContent = messages.length > 1 ? `Discord note (${messages.length} messages, paste them in order)` : 'Discord note';
+  const notes = [];
+  if (r.noWhisper) notes.push('Whisper isn\'t set up, so this review only used the picture. Run <code>debrief whisper install</code>.');
+  if (r.transcriptIssue === 'sparse') notes.push('Almost no speech was found. If you recorded commentary, check the mic was captured in the video.');
+  if (r.transcriptIssue === 'repeats') notes.push('The transcript looked unreliable, so Claude leaned on the picture more.');
+  $('notes').innerHTML = notes.map((n) => `<div class="note">${n}</div>`).join('');
+  const box = $('msgs');
+  box.innerHTML = '';
+  messages.forEach((m, i) => {
+    const el = document.createElement('div');
+    el.className = 'msg';
+    el.innerHTML = `<header><span>${messages.length > 1 ? `Message ${i + 1} of ${messages.length} · ` : ''}${m.length.toLocaleString()} characters</span><button class="small primary">Copy</button></header><pre class="${showRaw ? '' : 'hidden'}"></pre><div class="preview ${showRaw ? 'hidden' : ''}"></div>`;
+    el.querySelector('pre').textContent = m;
+    el.querySelector('.preview').innerHTML = discordPreview(m);
+    el.querySelector('button').onclick = () => copyText(m, messages.length > 1 ? `Message ${i + 1} copied` : 'Copied. Paste it into Discord.');
+    box.append(el);
+  });
+  const fr = $('frames');
+  fr.innerHTML = '';
+  $('framesPanel').classList.toggle('hidden', !r.frames.length);
+  for (const f of r.frames) {
+    const b = document.createElement('button');
+    b.className = 'frame';
+    const src = `/api/reviews/${current}/frames/${f.name}`;
+    b.innerHTML = '<img alt=""><span></span>';
+    b.querySelector('img').src = src;
+    b.querySelector('span').textContent = f.caption;
+    b.onclick = () => copyImage(src);
+    fr.append(b);
+  }
+  $('transcript').textContent = r.transcript || '(none)';
+}
+
+function follow(id) {
+  source?.close();
+  current = id;
+  $('result').classList.add('hidden');
+  $('job').classList.remove('hidden');
+  $('jobErr').textContent = '';
+  source = new EventSource(`/api/reviews/${id}/events`);
+  source.onmessage = (e) => {
+    const s = JSON.parse(e.data);
+    if (s.status === 'missing') {
+      $('job').classList.remove('hidden');
+      $('jobTitle').textContent = 'Not found';
+      $('jobErr').textContent = 'That review is no longer on this computer.';
+      $('bar').classList.add('hidden');
+      $('cancel').classList.add('hidden');
+      $('trail').textContent = '';
+      source.close();
+      return;
+    }
+    showJob(s);
+    if (['done', 'failed', 'cancelled'].includes(s.status)) source.close();
+  };
+  source.onerror = () => {
+    if (source.readyState === EventSource.CLOSED) return;
+    $('jobErr').textContent = 'Lost connection to Debrief. Is the window that runs it still open?';
+  };
+}
+
+$('form').onsubmit = async (e) => {
+  e.preventDefault();
+  $('formErr').textContent = '';
+  const url = $('url').value.trim();
+  if (!url) return $('url').focus();
+  $('go').disabled = true;
+  try {
+    const { id } = await api('reviews', { url, context: $('context').value });
+    $('url').value = '';
+    $('context').value = '';
+    location.hash = id;
+    loadRecent();
+  } catch (err) {
+    $('formErr').textContent = err.message;
+    $('go').disabled = false;
+  }
+};
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && document.activeElement.closest('#form')) $('form').requestSubmit();
+});
+$('cancel').onclick = () => current && api(`reviews/${current}/cancel`, {});
+$('rawToggle').onclick = () => {
+  showRaw = !showRaw;
+  $('rawToggle').textContent = showRaw ? 'Show preview' : 'Show markdown';
+  document.querySelectorAll('#msgs pre, #msgs .preview').forEach((el) => el.classList.toggle('hidden'));
+};
+$('recheck').onclick = () => loadChecks(true);
+$('save').onclick = async () => {
+  await api('settings', {
+    glossary: $('glossary').value.split(',').map((x) => x.trim()).filter(Boolean),
+    projectName: $('projectName').value,
+    model: $('model').value,
+    messageLimit: Number($('limit').value),
+  });
+  toast('Saved');
+  if (current) follow(current);
+};
+window.onhashchange = () => location.hash.length > 1 && follow(location.hash.slice(1));
+
+loadChecks();
+loadSettings();
+loadRecent();
+if (location.hash.length > 1) follow(location.hash.slice(1));
+</script>
+</body>
+</html>

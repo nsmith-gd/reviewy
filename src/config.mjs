@@ -1,27 +1,29 @@
-// Worker settings in ~/.debrief/config.json (design §9) and hub settings in ~/.debrief/hub.config.json.
+// Settings in ~/.debrief/config.json. Everything has a sensible default; the app's Settings panel edits the common ones.
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { debriefHome } from './util.mjs';
 
-export const WORKER_DEFAULTS = {
-  hubUrl: '',
-  token: '',
-  workerName: hostname(),
+export const DEFAULTS = {
+  port: 4747,
   model: 'sonnet',
+  // Discord's message limit: 2,000 characters, or 4,000 with Nitro.
+  messageLimit: 2000,
+  // Names and terms Whisper and Claude should spell right (characters, places, mechanics).
+  glossary: [],
+  projectName: '',
+  departments: [],
+  guidance: '',
+  language: 'en',
   frameBudget: 60,
   speechAnchoredFrames: true,
   longVideoMinutes: 30,
   chapterLength: 900,
   whisperDir: '',
   whisperVad: true,
-  language: 'en',
   cacheRetentionDays: 14,
-  maxConcurrentJobs: 1,
   allowedHosts: [],
   claudeProfiles: [],
   youtubeCookiesFromBrowser: '',
-  tracker: { mcpConfig: '', allowedTools: [] },
 };
 
 export const configPath = () => process.env.DEBRIEF_CONFIG || join(debriefHome(), 'config.json');
@@ -35,58 +37,20 @@ function readJson(path) {
   }
 }
 
-function writePrivate(path, value) {
-  mkdirSync(join(path, '..'), { recursive: true });
-  const tmp = `${path}.tmp`;
-  writeFileSync(tmp, JSON.stringify(value, null, 2), { mode: 0o600 });
-  renameSync(tmp, path);
-  try {
-    chmodSync(path, 0o600);
-  } catch {}
-}
-
 export function loadConfig(path = configPath()) {
-  const raw = readJson(path);
-  return { ...WORKER_DEFAULTS, ...raw, tracker: { ...WORKER_DEFAULTS.tracker, ...(raw.tracker || {}) } };
+  return { ...DEFAULTS, ...readJson(path) };
 }
 
 /** Merge a patch into the saved config (only the keys given), keeping anything the user added by hand. */
 export function saveConfig(patch, path = configPath()) {
-  const current = readJson(path);
-  const next = { ...current, ...patch };
+  const next = { ...readJson(path), ...patch };
   for (const [k, v] of Object.entries(next)) if (v === undefined) delete next[k];
-  writePrivate(path, next);
+  mkdirSync(join(path, '..'), { recursive: true });
+  const tmp = `${path}.tmp`;
+  writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: 0o600 });
+  renameSync(tmp, path);
+  try {
+    chmodSync(path, 0o600);
+  } catch {}
   return loadConfig(path);
-}
-
-export const HUB_DEFAULTS = {
-  discordToken: '',
-  port: 8787,
-  host: '0.0.0.0',
-  publicUrl: '',
-  dataFile: '',
-  messageContent: true,
-  jobExpiryHours: 24,
-  jobRetentionDays: 30,
-};
-
-export const hubConfigPath = () => process.env.DEBRIEF_HUB_CONFIG || join(debriefHome(), 'hub.config.json');
-
-/** Hub settings: file first, then environment variables (Docker-friendly). */
-export function loadHubConfig(path = hubConfigPath()) {
-  const raw = readJson(path);
-  const env = process.env;
-  const cfg = { ...HUB_DEFAULTS, ...raw };
-  if (env.DISCORD_TOKEN) cfg.discordToken = env.DISCORD_TOKEN;
-  if (env.DEBRIEF_PORT) cfg.port = Number(env.DEBRIEF_PORT);
-  if (env.DEBRIEF_HOST) cfg.host = env.DEBRIEF_HOST;
-  if (env.DEBRIEF_PUBLIC_URL) cfg.publicUrl = env.DEBRIEF_PUBLIC_URL;
-  if (env.DEBRIEF_DATA) cfg.dataFile = env.DEBRIEF_DATA;
-  if (env.DEBRIEF_MESSAGE_CONTENT) cfg.messageContent = env.DEBRIEF_MESSAGE_CONTENT !== 'false';
-  cfg.dataFile ||= join(debriefHome(), 'hub.json');
-  return cfg;
-}
-
-export function saveHubConfig(patch, path = hubConfigPath()) {
-  writePrivate(path, { ...readJson(path), ...patch });
 }

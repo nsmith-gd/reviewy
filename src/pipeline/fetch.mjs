@@ -1,5 +1,5 @@
 // Video sources (design §7): YouTube via yt-dlp, Google Drive by file id, Discord CDN, and direct https links
-// on the worker's allowlist. Every plain HTTP fetch refuses private and loopback addresses, redirects included.
+// on the allowlist. Every plain HTTP fetch refuses private and loopback addresses, redirects included.
 import { createWriteStream, existsSync, readdirSync, statSync } from 'node:fs';
 import { lookup as dnsLookup } from 'node:dns';
 import { request as httpsRequest } from 'node:https';
@@ -57,8 +57,7 @@ export function driveId(url) {
 
 /**
  * Classify a link. Returns {kind, url, id?} or null when it isn't something we can review.
- * anyHost: accept any https link as a direct download (the hub does this for explicit /review links and lets
- * each worker apply its own allowlist).
+ * anyHost: accept any https link as a direct download (`debrief transcribe` uses this).
  */
 export function detectSource(url, { allowedHosts = DEFAULT_ALLOWED_HOSTS, anyHost = false } = {}) {
   let u;
@@ -188,7 +187,7 @@ export async function safeFetch(url, { allowedHosts = DEFAULT_ALLOWED_HOSTS, sig
   for (let hop = 0; hop <= maxRedirects; hop++) {
     const u = new URL(current);
     if (u.protocol !== 'https:') throw new Error(`Refusing non-https URL: ${u.origin}`);
-    if (!hostMatches(u.hostname, [...allowedHosts, ...GOOGLE_STORAGE])) throw new Error(`${u.hostname} is not on this worker's source allowlist.`);
+    if (!hostMatches(u.hostname, [...allowedHosts, ...GOOGLE_STORAGE])) throw new Error(`${u.hostname} isn't an allowed video source.`);
     const res = await httpsGet(u, { signal, headers });
     if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
       res.cancel();
@@ -213,13 +212,13 @@ async function saveResponse(res, out, { signal, onProgress, maxBytes, kind }) {
   const total = Number(res.headers.get('content-length')) || 0;
   if (maxBytes && total > maxBytes) {
     res.cancel();
-    throw new Error(`Video is ${(total / 1e9).toFixed(1)} GB, over this worker's limit.`);
+    throw new Error(`Video is ${(total / 1e9).toFixed(1)} GB, too large to download.`);
   }
   let got = 0;
   const counter = new Transform({
     transform(chunk, _enc, cb) {
       got += chunk.length;
-      if (maxBytes && got > maxBytes) return cb(new Error('Video is over this worker\'s size limit.'));
+      if (maxBytes && got > maxBytes) return cb(new Error('Video is too large to download.'));
       if (total) onProgress?.(got / total);
       cb(null, chunk);
     },
@@ -265,7 +264,7 @@ async function downloadDrive(id, dir, opts) {
   return { file: out, title: fname.replace(/\.\w{2,4}$/, '') };
 }
 
-async function downloadYoutube(url, dir, { signal, onProgress, cfg = {}, pool = false }) {
+async function downloadYoutube(url, dir, { signal, onProgress, cfg = {} }) {
   const args = [
     '--no-playlist', '--no-warnings', '--newline', '--progress', '--no-simulate',
     '-f', 'bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b',
@@ -273,8 +272,8 @@ async function downloadYoutube(url, dir, { signal, onProgress, cfg = {}, pool = 
     '-o', join(dir, 'source.%(ext)s'),
     '--print', 'before_dl:TITLE:%(title)s',
   ];
-  // Never use the worker owner's browser cookies for someone else's (pool) review.
-  if (cfg.youtubeCookiesFromBrowser && !pool) args.push('--cookies-from-browser', cfg.youtubeCookiesFromBrowser);
+  // Use the reviewer's own browser login for private videos, when they've set one.
+  if (cfg.youtubeCookiesFromBrowser) args.push('--cookies-from-browser', cfg.youtubeCookiesFromBrowser);
   args.push('--', url);
   let title = '';
   // yt-dlp downloads video and audio separately; track both as halves of the bar.
@@ -304,8 +303,7 @@ async function downloadYoutube(url, dir, { signal, onProgress, cfg = {}, pool = 
  * opts: {cfg, signal, onProgress, allowedHosts, maxBytes}
  */
 export async function fetchSource(source, dir, opts = {}) {
-  // Pool reviews come from other people, so they only get the built-in hosts, not the owner's additions.
-  const allowedHosts = opts.pool ? DEFAULT_ALLOWED_HOSTS : [...DEFAULT_ALLOWED_HOSTS, ...(opts.cfg?.allowedHosts || [])];
+  const allowedHosts = [...DEFAULT_ALLOWED_HOSTS, ...(opts.cfg?.allowedHosts || [])];
   const o = { ...opts, allowedHosts, kind: source.kind, maxBytes: opts.cfg?.maxDownloadBytes || 8e9 };
   switch (source.kind) {
     case 'youtube':

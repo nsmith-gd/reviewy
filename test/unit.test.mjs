@@ -6,7 +6,7 @@ import { evenTimes, selectFrameTimes } from '../src/pipeline/media.mjs';
 import { reviewPrompt } from '../src/pipeline/prompt.mjs';
 import { fixTimes, normalizeReview, reviewJsonSchema } from '../src/pipeline/schema.mjs';
 import { guardTranscript, isNoiseLine, parseWhisperJson, whisperPrompt } from '../src/pipeline/whisper.mjs';
-import { LIMITS, embedSize, frameMessages, keyFrames, packMessages, packSection, progressText, resultMessages, splitText, threadName } from '../src/render/discord.mjs';
+import { keyFrames, pasteMessages } from '../src/render/paste.mjs';
 import { reviewMarkdown, transcriptFile } from '../src/render/markdown.mjs';
 import { fmtTime } from '../src/util.mjs';
 
@@ -129,42 +129,39 @@ const bigReview = () => ({
   notes: Array.from({ length: 40 }, (_, i) => ({ t: i * 9, area: 'gameplay', text: 'A note. '.repeat(10), source: 'said', frame: '' })),
 });
 
-test('discord rendering respects every limit and never splits an item', () => {
+test('paste messages fit Discord, keep items whole, and link timestamps', () => {
   const review = bigReview();
-  const meta = { title: 'Camp 3', duration: 720, source: { kind: 'youtube', id: 'abc', url: 'https://youtu.be/abc' }, reviewer: 'Nathaniel', model: 'sonnet' };
-  const msgs = resultMessages(review, meta);
-  assert.ok(msgs.length >= 2);
-  let fb = 0;
-  for (const m of msgs) {
-    assert.ok(m.embeds.length <= LIMITS.embedsPerMessage);
-    assert.ok(m.embeds.reduce((n, e) => n + embedSize(e), 0) <= LIMITS.messageEmbedsTotal);
-    for (const e of m.embeds) {
-      assert.ok(e.description.length <= LIMITS.description);
-      if (e.title.startsWith('Feedback')) fb += e.description.split('\n').length;
-    }
+  const meta = { title: 'Camp 3', duration: 720, source: { kind: 'youtube', id: 'abc', url: 'https://youtu.be/abc' } };
+  for (const limit of [2000, 4000]) {
+    const msgs = pasteMessages(review, meta, { limit });
+    assert.ok(msgs.length >= 2);
+    for (const m of msgs) assert.ok(m.length <= limit, `${m.length} > ${limit}`);
+    const all = msgs.join('\n');
+    for (const f of review.feedback) assert.equal(all.split(`**${f.title}**`).length - 1, 1, `${f.title} appears once`);
+    // An item's sub-points stay in the same message as its heading line.
+    for (const m of msgs) assert.doesNotMatch(m, /^(### [^\n]+\n)?  - /, 'no message starts with an orphaned sub-point');
+    assert.match(msgs[0], /^## 🎬 Camp 3\n-# 12:00 · 80 feedback \(27 🔴\) · \[Watch\]\(<https:\/\/youtu\.be\/abc>\)/);
+    assert.match(all, /\[0:07\]\(<https:\/\/youtu\.be\/abc\?t=7>\)/, 'timestamps jump to the moment, without embeds');
+    assert.match(all, /### Feedback \(cont\.\)/);
+    assert.match(all.split('### Intentions')[0], /### Feedback/);
+    assert.match(msgs.at(-1), /👁 = seen in the video, not said/);
   }
-  assert.equal(fb, review.feedback.length, 'every feedback item appears exactly once, whole');
-  assert.match(msgs[0].embeds[0].description, /Summary text/);
-  assert.match(msgs.map((m) => m.embeds.map((e) => e.description).join('\n')).join('\n'), /\[0:07\]\(https:\/\/youtu\.be\/abc\?t=7\)/);
-  assert.deepEqual(packSection('Empty', [], 1)[0].description, '*None.*');
-  assert.equal(packMessages([]).length, 0);
+  // Drive links can't jump to a time; mentions are defused.
+  const small = { summary: 'Hi @everyone', commentaryUsable: true, intentions: [], notes: [], feedback: [{ t: 65, area: 'art', priority: 'low', title: 'Fog <@123>', change: '', why: '', intention: '', source: 'said', frame: '' }] };
+  const [one, ...none] = pasteMessages(small, { title: 'x', source: { kind: 'drive', id: 'd', url: 'https://drive.google.com/file/d/d/view' } });
+  assert.equal(none.length, 0);
+  assert.match(one, /⚪ `1:05` \*\*Fog <\u200b@123>\*\* · \*Art\*/);
+  assert.doesNotMatch(one, /@everyone/);
+  assert.doesNotMatch(one, /### Intentions/, 'empty sections are left out');
 });
 
-test('key frames, frame messages, text splitting, progress', () => {
+test('key frames follow feedback priority and show in time order', () => {
   const review = bigReview();
   const frames = Array.from({ length: 9 }, (_, i) => ({ name: `f${String(i + 1).padStart(3, '0')}.jpg`, t: i * 5 }));
   const kf = keyFrames(review, frames, { maxFrames: 20 });
   assert.equal(kf.length, 9);
   assert.deepEqual(kf.map((f) => f.t), [...kf.map((f) => f.t)].sort((a, b) => a - b));
-  const fm = frameMessages(kf);
-  assert.equal(fm.length, 1);
-  assert.ok(fm[0].files.length <= 10);
-  const parts = splitText('word '.repeat(1000));
-  assert.ok(parts.every((p) => p.length <= 2000));
-  assert.equal(parts.join(' ').split(/\s+/).filter(Boolean).length, 1000);
-  assert.match(progressText({ stage: 'downloading', pct: 0.38 }), /Downloading \(38%\)/);
-  assert.match(progressText({ stage: 'failed', text: 'boom' }), /^❌ boom/);
-  assert.ok(threadName('x'.repeat(200), 'Nathaniel').length <= 100);
+  assert.equal(keyFrames(review, frames, { maxFrames: 3 }).length, 3);
 });
 
 test('markdown files', () => {
@@ -201,7 +198,7 @@ test('IPv6 private ranges and pinned-lookup refusal', async () => {
   const { safeFetch } = await import('../src/pipeline/fetch.mjs');
   await assert.rejects(safeFetch('https://localhost/x.mp4', { allowedHosts: ['localhost'] }), /private or local/);
   await assert.rejects(safeFetch('https://127.0.0.1/x.mp4', { allowedHosts: ['127.0.0.1'] }), /private or local/);
-  await assert.rejects(safeFetch('https://evil.example/x.mp4'), /allowlist/);
+  await assert.rejects(safeFetch('https://evil.example/x.mp4'), /allowed video source/);
   await assert.rejects(safeFetch('http://youtube.com/x'), /non-https/);
 });
 
