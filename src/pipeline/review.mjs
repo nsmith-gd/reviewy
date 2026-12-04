@@ -22,7 +22,7 @@ export function jobDir(cfg, jobId) {
 const readJson = (p) => JSON.parse(readFileSync(p, 'utf8'));
 const writeJson = (p, v) => writeFileSync(p, JSON.stringify(v, null, 2));
 
-/** Load a finished job from the cache (follow-ups, transcript button, tracker). */
+/** Load a finished review from the cache. */
 export function loadCachedJob(cfg, jobId) {
   const dir = jobDir(cfg, jobId);
   if (!existsSync(join(dir, 'review.json'))) return null;
@@ -59,7 +59,7 @@ export async function reviewOne(job, { cfg = {}, progress = () => {}, signal } =
   let frames = [];
   let videoFile = null;
 
-  // Re-runs reuse the earlier job's transcript and frames when the worker still has them.
+  // Re-runs reuse the earlier job's transcript and frames when they're still cached.
   const prev = job.reuseFrom ? safeJobDir(cfg, job.reuseFrom) : null;
   const canReuse = prev && existsSync(join(prev, 'transcript.json')) && existsSync(join(prev, 'meta.json')) &&
     (!wantFrames || existsSync(join(prev, 'frames.json')));
@@ -81,7 +81,7 @@ export async function reviewOne(job, { cfg = {}, progress = () => {}, signal } =
   } else {
     // 1. Fetch
     progress('downloading', { pct: 0 });
-    const got = await fetchSource(job.source, dir, { cfg, signal, pool: Boolean(job.pool), onProgress: (pct) => progress('downloading', { pct }) });
+    const got = await fetchSource(job.source, dir, { cfg, signal, onProgress: (pct) => progress('downloading', { pct }) });
     videoFile = got.file;
     // 2. Probe
     info = await probe(videoFile, { signal });
@@ -182,7 +182,6 @@ export async function reviewOne(job, { cfg = {}, progress = () => {}, signal } =
     context: job.context || '',
     reviewer: job.reviewer || '',
     project: project.name || '',
-    pool: Boolean(job.pool),
     model: runInfo?.model || model,
     profile: runInfo?.profile,
     costUsd: runInfo?.costUsd,

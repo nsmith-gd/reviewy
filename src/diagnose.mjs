@@ -61,7 +61,7 @@ export async function diagnoseTranscript(input, { language, glossary = [], keep 
       console.log('Most likely the recording does not include your microphone. On Quest, turn on the microphone option when you start recording; in OBS, check the mic is an audio source on the recording track.');
     } else if (vadWords != null && vadWords < novad.words * 0.5) {
       console.log('Voice detection is throwing away most of the speech (probably because game audio is loud under your voice).');
-      console.log('Turn it off for your worker:  debrief config whisperVad false');
+      console.log('Turn it off:  debrief config whisperVad false');
     } else {
       console.log('Whisper hears speech normally. If the words are wrong, add names and jargon to the project glossary (/debrief setup project) or try a larger model (debrief whisper install).');
     }
