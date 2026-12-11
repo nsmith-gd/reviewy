@@ -8,6 +8,7 @@ import { fixTimes, normalizeReview, reviewJsonSchema } from '../src/pipeline/sch
 import { guardTranscript, isNoiseLine, parseWhisperJson, whisperPrompt } from '../src/pipeline/whisper.mjs';
 import { keyFrames, pasteMessages } from '../src/render/paste.mjs';
 import { reviewMarkdown, transcriptFile } from '../src/render/markdown.mjs';
+import { findMember, mention, normalizeTeam } from '../src/team.mjs';
 import { fmtTime } from '../src/util.mjs';
 
 test('fmtTime', () => {
@@ -215,4 +216,49 @@ test('sparse transcripts (no real commentary) are flagged', () => {
   assert.equal(guardTranscript(quest.slice(0, 1), { duration: 30 }).issue, null, 'short clips are not judged');
   const p = reviewPrompt({ departments: ['a'], segments: quest, transcriptIssue: 'sparse', duration: 240 });
   assert.match(p, /set commentaryUsable to false/);
+});
+
+test('team roster: cleaned up, and turned into Discord mentions', () => {
+  const team = normalizeTeam([
+    { discord: ' @Brett ', id: '123456789012345678', about: 'combat, enemy AI' },
+    { discord: 'brett', about: 'duplicate' },
+    { discord: '', about: 'no name' },
+    { discord: 'sam.art', id: 'not-an-id', about: 'environment art, lighting' },
+    'junk',
+  ]);
+  assert.deepEqual(team, [
+    { discord: 'Brett', id: '123456789012345678', about: 'combat, enemy AI' },
+    { discord: 'sam.art', about: 'environment art, lighting' },
+  ]);
+  assert.equal(findMember(team, '@brett').discord, 'Brett');
+  assert.equal(mention(team, 'brett'), '<@123456789012345678>', 'a user ID always pings');
+  assert.equal(mention(team, 'sam.art'), '@sam.art');
+  assert.equal(mention(team, 'gone'), '@gone', 'someone removed from the team still shows');
+});
+
+test('Claude is asked to assign feedback, and only to people on the team', () => {
+  const team = normalizeTeam([{ discord: 'brett', about: 'combat, enemy AI' }, { discord: 'sam', about: 'lighting\nand fog' }]);
+  const schema = reviewJsonSchema(undefined, { team });
+  assert.deepEqual(schema.properties.feedback.items.properties.assignee.enum, ['brett', 'sam', '']);
+  assert.ok(schema.properties.feedback.items.required.includes('assignee'));
+  assert.equal(reviewJsonSchema().properties.feedback.items.properties.assignee, undefined, 'no team, no assignee field');
+  const prompt = reviewPrompt({ departments: ['gameplay'], project: { team } });
+  assert.match(prompt, /## Team[\s\S]*- brett: combat, enemy AI\n- sam: lighting and fog/);
+  assert.doesNotMatch(reviewPrompt({ departments: ['gameplay'] }), /## Team/);
+  const base = { t: 1, area: 'art', priority: 'high', title: 'x', change: 'y', source: 'said' };
+  const r = normalizeReview({ feedback: [{ ...base, assignee: 'Brett' }, { ...base, assignee: 'stranger' }, { ...base }] }, { team });
+  assert.deepEqual(r.feedback.map((f) => f.assignee), ['brett', '', '']);
+});
+
+test('assigned feedback @s people in the note', () => {
+  const team = normalizeTeam([{ discord: 'brett', id: '123456789012345678', about: 'combat' }, { discord: 'sam', about: 'art' }]);
+  const item = (title, assignee, priority = 'normal') => ({ t: 5, area: 'gameplay', priority, title, change: 'Do it.', why: '', intention: '', source: 'said', frame: '', assignee });
+  const review = { summary: 'S', commentaryUsable: true, intentions: [], notes: [], feedback: [item('Parry tell', 'brett', 'high'), item('Fog', 'sam'), item('Stagger', 'brett'), item('Menu', '')] };
+  const [msg] = pasteMessages(review, { title: 'T', source: { kind: 'youtube', id: 'abc', url: 'https://youtu.be/abc' } }, { team });
+  assert.match(msg, /^-# .*\n\n👥 <@123456789012345678> ×2 · @sam ×1 · 1 unassigned$/m);
+  assert.match(msg, /\*\*Parry tell\*\* · \*Gameplay\* → <@123456789012345678>$/m);
+  assert.match(msg, /\*\*Fog\*\* · \*Gameplay\* → @sam$/m);
+  assert.match(msg, /\*\*Menu\*\* · \*Gameplay\*$/m);
+  assert.doesNotMatch(pasteMessages({ ...review, feedback: [item('Menu', '')] }, {})[0], /👥/, 'no line when nobody is assigned');
+  assert.match(reviewMarkdown(review, {}, { team }), /\*\*Fog\*\* → @sam/);
 });

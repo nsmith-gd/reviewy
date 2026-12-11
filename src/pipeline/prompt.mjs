@@ -13,6 +13,13 @@ function projectBlock(project = {}) {
   return lines.join('\n');
 }
 
+function teamBlock(team = []) {
+  if (!team.length) return '';
+  return `## Team
+Assign every feedback item to the one person below whose work it falls under, using their username as "assignee". Judge by what the change needs doing, not by who was mentioned. If it is unclear or nobody fits, leave assignee empty rather than guessing. What each person works on, in their lead's words:
+${team.map((m) => `- ${m.discord}: ${m.about.replace(/\s*\n+\s*/g, ' ') || '(no description)'}`).join('\n')}`;
+}
+
 /**
  * The main review prompt. The reviewer's spoken commentary carries the most weight; the picture supports it.
  * frames: [{name, t}] (empty in transcript-only mode). range: {start, end} when reviewing one chapter.
@@ -25,6 +32,7 @@ ${reviewer ? `The reviewer is ${reviewer}. ` : ''}They recorded themselves talki
   if (context) parts.push(`The reviewer's context line: "${context}"`);
   const pb = projectBlock(project);
   if (pb) parts.push(pb);
+  const tb = teamBlock(project.team);
 
   parts.push(`## Rules
 - The reviewer's words weigh most. Base feedback on what they said; use the picture to locate, clarify and illustrate it.
@@ -41,6 +49,7 @@ ${reviewer ? `The reviewer is ${reviewer}. ` : ''}They recorded themselves talki
 - t: seconds from the start of the video where the item happens. Prefer the moment the reviewer talks about it.
 - Merge repeats: if the reviewer makes the same point twice, make one item.
 - commentaryUsable: false if there is no usable spoken commentary (silence, music, garbled or unrelated speech). In that case keep feedback to what is clearly visible and say so in the summary.`);
+  if (tb) parts.push(tb);
 
   if (frames.length) {
     parts.push(`## Frames

@@ -148,6 +148,51 @@ test('settings save, and the message size follows them', async () => {
   saveConfig({ model: 'sonnet', messageLimit: 2000 });
 });
 
+test('the team is saved from the page, used to assign feedback, and items can be reassigned', async () => {
+  const saved = await call('/api/settings', { method: 'POST', body: { team: [
+    { discord: '@brett', id: '123456789012345678', about: 'combat, enemy AI, hit reactions' },
+    { discord: 'sam_art', id: 'abc', about: 'environment art, lighting, fog' },
+    { discord: '', about: 'ignored' },
+  ] } });
+  assert.deepEqual(saved.body.team, [
+    { discord: 'brett', id: '123456789012345678', about: 'combat, enemy AI, hit reactions' },
+    { discord: 'sam_art', about: 'environment art, lighting, fog' },
+  ]);
+
+  const { id } = (await call('/api/reviews', { method: 'POST', body: { url: 'https://youtu.be/abc123' } })).body;
+  const done = await until(async () => {
+    const s = (await call(`/api/reviews/${id}`)).body;
+    if (s.status === 'failed') throw new Error(s.error);
+    return s.status === 'done' && s;
+  });
+  // Claude saw the roster, and its picks came back (a name not on the team was dropped).
+  const log = readFileSync(process.env.FAKE_CLAUDE_LOG, 'utf8').trim().split('\n');
+  assert.match(JSON.parse(log.at(-1)).prompt, /- sam_art: environment art, lighting, fog/);
+  const r = done.result;
+  assert.deepEqual(r.team, [{ discord: 'brett', id: '123456789012345678' }, { discord: 'sam_art', id: '' }]);
+  const byTitle = Object.fromEntries(r.feedback.map((f) => [f.title, f]));
+  assert.equal(byTitle['Archers invisible against fog'].assignee, 'sam_art', 'art goes to the art person');
+  assert.equal(byTitle['Stagger needs a stronger tell'].assignee, 'brett');
+  assert.equal(byTitle['Bogus area item'].assignee, '');
+  assert.match(r.messages[0], /👥 @sam_art ×1 · <@123456789012345678> ×1 · 1 unassigned/);
+  assert.match(r.messages[0], /\*\*Archers invisible against fog\*\* · \*Art\* → @sam_art/);
+  assert.match(r.messages[0], /\*\*Stagger needs a stronger tell\*\* · \*Gameplay\* → <@123456789012345678>/);
+
+  // Reassign by hand: the note, the saved review and the .md copy all follow.
+  const fog = byTitle['Archers invisible against fog'];
+  const moved = await call(`/api/reviews/${id}/assign`, { method: 'POST', body: { index: fog.index, assignee: 'brett' } });
+  assert.equal(moved.status, 200);
+  assert.match(moved.body.messages[0], /\*\*Archers invisible against fog\*\* · \*Art\* → <@123456789012345678>/);
+  assert.match(moved.body.messages[0], /👥 <@123456789012345678> ×2 · 1 unassigned/);
+  assert.match(readFileSync(join(HOME, 'cache', id, 'review.md'), 'utf8'), /Archers invisible against fog\*\* → <@123456789012345678>/);
+  assert.equal((await call(`/api/reviews/${id}/assign`, { method: 'POST', body: { index: fog.index, assignee: '' } })).body.feedback[fog.index].assignee, '');
+  // Only people on the team, and only real items.
+  assert.match((await call(`/api/reviews/${id}/assign`, { method: 'POST', body: { index: fog.index, assignee: 'mallory' } })).body.error, /isn't on the team/);
+  assert.equal((await call(`/api/reviews/${id}/assign`, { method: 'POST', body: { index: 99, assignee: 'brett' } })).status, 400);
+  assert.equal((await call('/api/reviews/nope/assign', { method: 'POST', body: { index: 0, assignee: 'brett' } })).status, 400);
+  saveConfig({ team: [] });
+});
+
 test('a queued review can be cancelled', async () => {
   const reviews = new Reviews();
   reviews.running = { id: 'busy' }; // something else is running, so the next one waits

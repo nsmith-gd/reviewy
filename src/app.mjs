@@ -1,13 +1,15 @@
 // `debrief`: a small web page on this computer. Paste a YouTube or Google Drive link, get a Discord-ready review.
 // The server listens on 127.0.0.1 only and checks Host and Origin, so other machines and other websites can't use it.
-import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 import { loadConfig, saveConfig } from './config.mjs';
 import { checks } from './doctor.mjs';
 import { DEFAULT_ALLOWED_HOSTS, detectSource } from './pipeline/fetch.mjs';
 import { cacheRoot, jobDir, loadCachedJob, reviewOne } from './pipeline/review.mjs';
+import { reviewMarkdown } from './render/markdown.mjs';
 import { keyFrames, pasteMessages } from './render/paste.mjs';
+import { findMember, normalizeTeam } from './team.mjs';
 import { IS_WIN, newId, run } from './util.mjs';
 import { VERSION } from './version.mjs';
 
@@ -20,8 +22,8 @@ export function parseLink(url, cfg = loadConfig()) {
   return { source };
 }
 
-function projectFrom(cfg) {
-  return { name: cfg.projectName, glossary: cfg.glossary, departments: cfg.departments, guidance: cfg.guidance, language: cfg.language };
+export function projectFrom(cfg) {
+  return { name: cfg.projectName, glossary: cfg.glossary, departments: cfg.departments, guidance: cfg.guidance, language: cfg.language, team: normalizeTeam(cfg.team) };
 }
 
 /** Everything the page needs to show a finished review. */
@@ -30,16 +32,38 @@ export function resultFor(id, cfg = loadConfig()) {
   if (!job) return null;
   const dir = jobDir(cfg, id);
   const read = (f) => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), 'utf8') : '');
+  const team = normalizeTeam(cfg.team);
   return {
     title: job.meta.title,
     url: job.meta.source?.url,
-    messages: pasteMessages(job.review, job.meta, { limit: cfg.messageLimit }),
+    messages: pasteMessages(job.review, job.meta, { limit: cfg.messageLimit, team }),
+    feedback: job.review.feedback.map((f, index) => ({ index, t: f.t, priority: f.priority, area: f.area, title: f.title, assignee: f.assignee || '' })),
+    team: team.map((m) => ({ discord: m.discord, id: m.id || '' })),
     frames: keyFrames(job.review, job.frames),
     markdown: read('review.md'),
     transcript: read('transcript.txt'),
     transcriptIssue: job.meta.transcriptIssue || null,
     noWhisper: Boolean(job.meta.noWhisper),
   };
+}
+
+/** Hand one feedback item to someone else (or nobody), then rewrite the saved review and its .md copy. */
+export function assignItem(id, index, assignee, cfg = loadConfig()) {
+  const job = loadCachedJob(cfg, id);
+  if (!job) return { error: 'Review not found.' };
+  const item = job.review.feedback[index];
+  if (!Number.isInteger(index) || !item) return { error: 'No such feedback item.' };
+  const team = normalizeTeam(cfg.team);
+  if (assignee) {
+    const m = findMember(team, assignee);
+    if (!m) return { error: `${assignee} isn't on the team. Add them under Settings → Team.` };
+    item.assignee = m.discord;
+  } else {
+    item.assignee = '';
+  }
+  writeFileSync(join(job.dir, 'review.json'), JSON.stringify(job.review, null, 2));
+  writeFileSync(join(job.dir, 'review.md'), reviewMarkdown(job.review, job.meta, { team }));
+  return { result: resultFor(id, cfg) };
 }
 
 /** Finished reviews in the cache, newest first. */
@@ -176,7 +200,7 @@ async function readBody(req) {
   return s ? JSON.parse(s) : {};
 }
 
-const SETTINGS = ['glossary', 'projectName', 'model', 'messageLimit'];
+const SETTINGS = ['glossary', 'projectName', 'model', 'messageLimit', 'team'];
 
 export function createApp({ reviews = new Reviews(), port: getPort = () => server.address().port } = {}) {
   let checkCache = null;
@@ -209,6 +233,7 @@ export function createApp({ reviews = new Reviews(), port: getPort = () => serve
         if (typeof b.projectName === 'string') patch.projectName = b.projectName.trim().slice(0, 100);
         if (['sonnet', 'opus', 'haiku'].includes(b.model)) patch.model = b.model;
         if ([2000, 4000].includes(b.messageLimit)) patch.messageLimit = b.messageLimit;
+        if (Array.isArray(b.team)) patch.team = normalizeTeam(b.team);
         const cfg = saveConfig(patch);
         return send(res, 200, Object.fromEntries(SETTINGS.map((k) => [k, cfg[k]])));
       }
@@ -226,6 +251,11 @@ export function createApp({ reviews = new Reviews(), port: getPort = () => serve
           return s ? send(res, 200, s) : send(res, 404, { error: 'Not found' });
         }
         if (req.method === 'POST' && parts[3] === 'cancel') return send(res, 200, { ok: reviews.cancel(id) });
+        if (req.method === 'POST' && parts[3] === 'assign') {
+          const b = await readBody(req);
+          const r = assignItem(id, b.index, typeof b.assignee === 'string' ? b.assignee : '', reviews.cfg());
+          return send(res, r.error ? 400 : 200, r.error ? r : r.result);
+        }
         if (req.method === 'GET' && parts[3] === 'events') {
           res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
           const emit = (s) => res.write(`data: ${JSON.stringify(s)}\n\n`);

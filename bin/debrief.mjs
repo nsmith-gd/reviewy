@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Debrief CLI. `debrief` opens the app; everything else is setup and troubleshooting.
 import { parseArgs } from 'node:util';
-import { parseLink, startApp } from '../src/app.mjs';
+import { parseLink, projectFrom, startApp } from '../src/app.mjs';
 import { configPath, loadConfig, saveConfig } from '../src/config.mjs';
 import { diagnoseTranscript } from '../src/diagnose.mjs';
 import { doctor, installWhisper } from '../src/doctor.mjs';
@@ -44,7 +44,7 @@ async function reviewInTerminal(url, args) {
   process.on('SIGINT', () => ac.abort());
   let last = '';
   const { review, meta, dir } = await reviewOne(
-    { id: `${new Date().toISOString().slice(0, 10)}-${newId(4)}`, source, context: values.context || '', frames: true, project: { name: cfg.projectName, glossary: cfg.glossary, departments: cfg.departments, guidance: cfg.guidance, language: cfg.language } },
+    { id: `${new Date().toISOString().slice(0, 10)}-${newId(4)}`, source, context: values.context || '', frames: true, project: projectFrom(cfg) },
     {
       cfg,
       signal: ac.signal,
@@ -56,7 +56,7 @@ async function reviewInTerminal(url, args) {
     },
   );
   process.stderr.write('\r\x1b[K');
-  const msgs = pasteMessages(review, meta, { limit: cfg.messageLimit });
+  const msgs = pasteMessages(review, meta, { limit: cfg.messageLimit, team: projectFrom(cfg).team });
   msgs.forEach((m, i) => {
     if (msgs.length > 1) console.log(`\n───── message ${i + 1} of ${msgs.length} ─────`);
     console.log(m);

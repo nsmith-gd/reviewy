@@ -4,7 +4,7 @@ export const DEFAULT_DEPARTMENTS = ['gameplay', 'art', 'audio', 'backend', 'othe
 export const PRIORITIES = ['high', 'normal', 'low'];
 
 /** JSON Schema handed to `claude --json-schema`. Departments come from the project settings. */
-export function reviewJsonSchema(departments = DEFAULT_DEPARTMENTS, { frames = true } = {}) {
+export function reviewJsonSchema(departments = DEFAULT_DEPARTMENTS, { frames = true, team = [] } = {}) {
   const area = { type: 'string', enum: departments };
   const source = { type: 'string', enum: ['said', 'seen'] };
   const t = { type: 'number', minimum: 0, description: 'Seconds from the start of the video.' };
@@ -20,6 +20,11 @@ export function reviewJsonSchema(departments = DEFAULT_DEPARTMENTS, { frames = t
     source,
   };
   const noteProps = { t, area, text: { type: 'string' }, source };
+  const feedbackRequired = ['t', 'area', 'priority', 'title', 'change', 'source'];
+  if (team.length) {
+    feedbackProps.assignee = { type: 'string', enum: [...team.map((m) => m.discord), ''], description: 'Username of the team member whose work this falls under, or empty if nobody clearly fits.' };
+    feedbackRequired.push('assignee');
+  }
   if (frames) {
     feedbackProps.frame = frame;
     noteProps.frame = frame;
@@ -42,7 +47,7 @@ export function reviewJsonSchema(departments = DEFAULT_DEPARTMENTS, { frames = t
       },
       feedback: {
         type: 'array',
-        items: { type: 'object', additionalProperties: false, required: ['t', 'area', 'priority', 'title', 'change', 'source'], properties: feedbackProps },
+        items: { type: 'object', additionalProperties: false, required: feedbackRequired, properties: feedbackProps },
       },
       notes: {
         type: 'array',
@@ -60,9 +65,9 @@ const num = (v) => {
 
 /**
  * Coerce Claude's output into a well-formed review: unknown areas become "other", bad priorities "normal",
- * dangling intention links are dropped, and frames that don't exist are cleared.
+ * dangling intention links are dropped, frames that don't exist are cleared, and assignees not on the team are dropped.
  */
-export function normalizeReview(raw, { departments = DEFAULT_DEPARTMENTS, frameNames = null, duration = null } = {}) {
+export function normalizeReview(raw, { departments = DEFAULT_DEPARTMENTS, frameNames = null, duration = null, team = [] } = {}) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const fallbackArea = departments.includes('other') ? 'other' : departments[departments.length - 1];
   const area = (a) => {
@@ -82,6 +87,11 @@ export function normalizeReview(raw, { departments = DEFAULT_DEPARTMENTS, frameN
     .map((i, idx) => ({ id: str(i.id) || `i${idx + 1}`, t: clampT(i.t), statement: str(i.statement), source: source(i.source) }));
   const ids = new Set(intentions.map((i) => i.id));
 
+  const assignee = (a) => {
+    const v = str(a).replace(/^@+/, '').toLowerCase();
+    return team.find((m) => m.discord.toLowerCase() === v)?.discord || '';
+  };
+
   const feedback = (Array.isArray(r.feedback) ? r.feedback : [])
     .filter((f) => f && (str(f.title) || str(f.change)))
     .map((f) => ({
@@ -94,6 +104,7 @@ export function normalizeReview(raw, { departments = DEFAULT_DEPARTMENTS, frameN
       intention: ids.has(str(f.intention)) ? str(f.intention) : '',
       source: source(f.source),
       frame: frame(f.frame),
+      assignee: assignee(f.assignee),
     }));
 
   const notes = (Array.isArray(r.notes) ? r.notes : [])
