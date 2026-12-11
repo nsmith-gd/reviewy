@@ -12,6 +12,13 @@ export const DEFAULTS = {
   glossary: [],
   // Who works on what: [{discord: "brett", id: "optional Discord user ID", about: "combat, enemy AI, …"}].
   team: [],
+  // Jira Cloud. Tickets are created as you, with your Atlassian email and an API token, as Tasks in the backlog.
+  jiraSite: 'squido.atlassian.net',
+  jiraProject: 'ZQ',
+  jiraEmail: '',
+  jiraToken: '',
+  // Make tickets for 🔴 items as soon as a review finishes.
+  jiraAutoHigh: true,
   projectName: '',
   departments: [],
   guidance: '',

@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Debrief CLI. `debrief` opens the app; everything else is setup and troubleshooting.
 import { parseArgs } from 'node:util';
-import { parseLink, projectFrom, startApp } from '../src/app.mjs';
+import { autoTickets, parseLink, projectFrom, startApp } from '../src/app.mjs';
 import { configPath, loadConfig, saveConfig } from '../src/config.mjs';
 import { diagnoseTranscript } from '../src/diagnose.mjs';
 import { doctor, installWhisper } from '../src/doctor.mjs';
-import { reviewOne } from '../src/pipeline/review.mjs';
+import { loadCachedJob, reviewOne } from '../src/pipeline/review.mjs';
 import { pasteMessages } from '../src/render/paste.mjs';
 import { newId } from '../src/util.mjs';
 import { VERSION } from '../src/version.mjs';
@@ -43,8 +43,9 @@ async function reviewInTerminal(url, args) {
   const ac = new AbortController();
   process.on('SIGINT', () => ac.abort());
   let last = '';
-  const { review, meta, dir } = await reviewOne(
-    { id: `${new Date().toISOString().slice(0, 10)}-${newId(4)}`, source, context: values.context || '', frames: true, project: projectFrom(cfg) },
+  const id = `${new Date().toISOString().slice(0, 10)}-${newId(4)}`;
+  await reviewOne(
+    { id, source, context: values.context || '', frames: true, project: projectFrom(cfg) },
     {
       cfg,
       signal: ac.signal,
@@ -55,7 +56,10 @@ async function reviewInTerminal(url, args) {
       },
     },
   );
+  const tickets = await autoTickets(id, cfg);
   process.stderr.write('\r\x1b[K');
+  for (const p of tickets?.problems || []) console.error(`Jira: ${p}`);
+  const { review, meta, dir } = loadCachedJob(cfg, id);
   const msgs = pasteMessages(review, meta, { limit: cfg.messageLimit, team: projectFrom(cfg).team });
   msgs.forEach((m, i) => {
     if (msgs.length > 1) console.log(`\n───── message ${i + 1} of ${msgs.length} ─────`);
@@ -94,7 +98,10 @@ try {
       }
       case 'config': {
         const [key, value] = rest;
-        if (!key) console.log(`${configPath()}\n${JSON.stringify(loadConfig(), null, 2)}`);
+        if (!key) {
+          const cfg = loadConfig();
+          console.log(`${configPath()}\n${JSON.stringify({ ...cfg, jiraToken: cfg.jiraToken ? '(saved)' : '' }, null, 2)}`);
+        }
         else if (value === undefined) console.log(JSON.stringify(loadConfig()[key], null, 2));
         else {
           saveConfig({ [key]: parseValue(value) });

@@ -9,6 +9,7 @@ import { DEFAULT_ALLOWED_HOSTS, detectSource } from './pipeline/fetch.mjs';
 import { cacheRoot, jobDir, loadCachedJob, reviewOne } from './pipeline/review.mjs';
 import { reviewMarkdown } from './render/markdown.mjs';
 import { keyFrames, pasteMessages } from './render/paste.mjs';
+import { cleanProject, cleanSite, createTicket, jiraReady, syncAssignee, testJira } from './jira.mjs';
 import { findMember, normalizeTeam } from './team.mjs';
 import { IS_WIN, newId, run } from './util.mjs';
 import { VERSION } from './version.mjs';
@@ -37,7 +38,8 @@ export function resultFor(id, cfg = loadConfig()) {
     title: job.meta.title,
     url: job.meta.source?.url,
     messages: pasteMessages(job.review, job.meta, { limit: cfg.messageLimit, team }),
-    feedback: job.review.feedback.map((f, index) => ({ index, t: f.t, priority: f.priority, area: f.area, title: f.title, assignee: f.assignee || '' })),
+    feedback: job.review.feedback.map((f, index) => ({ index, t: f.t, priority: f.priority, area: f.area, title: f.title, assignee: f.assignee || '', jira: f.jira || null, jiraError: f.jiraError || '' })),
+    jira: jiraReady(cfg),
     team: team.map((m) => ({ discord: m.discord, id: m.id || '' })),
     frames: keyFrames(job.review, job.frames),
     markdown: read('review.md'),
@@ -47,23 +49,72 @@ export function resultFor(id, cfg = loadConfig()) {
   };
 }
 
-/** Hand one feedback item to someone else (or nobody), then rewrite the saved review and its .md copy. */
-export function assignItem(id, index, assignee, cfg = loadConfig()) {
-  const job = loadCachedJob(cfg, id);
-  if (!job) return { error: 'Review not found.' };
-  const item = job.review.feedback[index];
-  if (!Number.isInteger(index) || !item) return { error: 'No such feedback item.' };
-  const team = normalizeTeam(cfg.team);
-  if (assignee) {
-    const m = findMember(team, assignee);
-    if (!m) return { error: `${assignee} isn't on the team. Add them under Settings → Team.` };
-    item.assignee = m.discord;
-  } else {
-    item.assignee = '';
-  }
+// Changes to one review happen one at a time, so a reassignment can't overwrite tickets being written.
+const locks = new Map();
+function serial(id, fn) {
+  const run = (locks.get(id) || Promise.resolve()).then(fn, fn);
+  locks.set(id, run.catch(() => {}));
+  return run;
+}
+
+function saveReview(job, cfg) {
   writeFileSync(join(job.dir, 'review.json'), JSON.stringify(job.review, null, 2));
-  writeFileSync(join(job.dir, 'review.md'), reviewMarkdown(job.review, job.meta, { team }));
-  return { result: resultFor(id, cfg) };
+  writeFileSync(join(job.dir, 'review.md'), reviewMarkdown(job.review, job.meta, { team: normalizeTeam(cfg.team) }));
+}
+
+/**
+ * Hand one feedback item to someone else (or nobody), rewrite the saved review, and move its Jira ticket too.
+ * Returns {result, warning?} or {error}.
+ */
+export function assignItem(id, index, assignee, cfg = loadConfig()) {
+  return serial(id, async () => {
+    const job = loadCachedJob(cfg, id);
+    if (!job) return { error: 'Review not found.' };
+    const item = job.review.feedback[index];
+    if (!Number.isInteger(index) || !item) return { error: 'No such feedback item.' };
+    const team = normalizeTeam(cfg.team);
+    const m = assignee ? findMember(team, assignee) : null;
+    if (assignee && !m) return { error: `${assignee} isn't on the team. Add them under Team.` };
+    item.assignee = m ? m.discord : '';
+    saveReview(job, cfg);
+    const warning = item.jira?.key && jiraReady(cfg) ? await syncAssignee(cfg, item.jira.key, m) : '';
+    return { result: resultFor(id, cfg), ...(warning ? { warning } : {}) };
+  });
+}
+
+/** Make Jira Tasks for these feedback items (skipping any that already have one). */
+export function createTickets(id, indexes, cfg = loadConfig()) {
+  return serial(id, async () => {
+    if (!jiraReady(cfg)) return { error: 'Set up Jira first: Settings → Jira.' };
+    const job = loadCachedJob(cfg, id);
+    if (!job) return { error: 'Review not found.' };
+    const team = normalizeTeam(cfg.team);
+    const created = [];
+    const problems = [];
+    for (const index of indexes) {
+      const item = job.review.feedback[index];
+      if (!Number.isInteger(index) || !item || item.jira?.key) continue;
+      try {
+        item.jira = await createTicket(cfg, item, job.meta, { team, framesDir: job.framesDir });
+        delete item.jiraError;
+        created.push(item.jira.key);
+        if (item.jira.warning) problems.push(`${item.jira.key}: ${item.jira.warning}`);
+      } catch (err) {
+        item.jiraError = err.message;
+        problems.push(err.message);
+      }
+      saveReview(job, cfg);
+    }
+    return { result: resultFor(id, cfg), created, problems: [...new Set(problems)] };
+  });
+}
+
+/** After a review: tickets for every 🔴 item, when Jira is set up and that's switched on. */
+export async function autoTickets(id, cfg = loadConfig()) {
+  if (!jiraReady(cfg) || cfg.jiraAutoHigh === false) return null;
+  const job = loadCachedJob(cfg, id);
+  const high = (job?.review.feedback || []).flatMap((f, i) => (f.priority === 'high' ? [i] : []));
+  return high.length ? createTickets(id, high, cfg) : null;
 }
 
 /** Finished reviews in the cache, newest first. */
@@ -172,6 +223,10 @@ export class Reviews {
           progress: (stage, p = {}) => this.update(j, { stage, pct: p.pct ?? null, text: p.text || '', ...(p.title ? { title: p.title } : {}) }),
         },
       );
+      if (jiraReady(cfg) && cfg.jiraAutoHigh !== false) {
+        this.update(j, { stage: 'reviewing', pct: null, text: 'Creating Jira tickets for 🔴 items' });
+        await autoTickets(j.id, cfg).catch(() => {}); // problems are saved on each item and shown on the page
+      }
       this.update(j, { status: 'done', stage: 'done' });
     } catch (err) {
       if (j.ac.signal.aborted) this.update(j, { status: 'cancelled', stage: 'cancelled' });
@@ -200,7 +255,9 @@ async function readBody(req) {
   return s ? JSON.parse(s) : {};
 }
 
-const SETTINGS = ['glossary', 'projectName', 'model', 'messageLimit', 'team'];
+const SETTINGS = ['glossary', 'projectName', 'model', 'messageLimit', 'team', 'jiraSite', 'jiraProject', 'jiraEmail', 'jiraAutoHigh'];
+// The API token is never sent back to the page; it only learns whether one is saved.
+const shownSettings = (cfg) => ({ ...Object.fromEntries(SETTINGS.map((k) => [k, cfg[k]])), jiraTokenSet: Boolean(cfg.jiraToken) });
 
 export function createApp({ reviews = new Reviews(), port: getPort = () => server.address().port } = {}) {
   let checkCache = null;
@@ -223,8 +280,7 @@ export function createApp({ reviews = new Reviews(), port: getPort = () => serve
         return send(res, 200, await checkCache);
       }
       if (route === 'GET /settings') {
-        const cfg = reviews.cfg();
-        return send(res, 200, Object.fromEntries(SETTINGS.map((k) => [k, cfg[k]])));
+        return send(res, 200, shownSettings(reviews.cfg()));
       }
       if (route === 'POST /settings') {
         const b = await readBody(req);
@@ -234,8 +290,22 @@ export function createApp({ reviews = new Reviews(), port: getPort = () => serve
         if (['sonnet', 'opus', 'haiku'].includes(b.model)) patch.model = b.model;
         if ([2000, 4000].includes(b.messageLimit)) patch.messageLimit = b.messageLimit;
         if (Array.isArray(b.team)) patch.team = normalizeTeam(b.team);
-        const cfg = saveConfig(patch);
-        return send(res, 200, Object.fromEntries(SETTINGS.map((k) => [k, cfg[k]])));
+        if (typeof b.jiraSite === 'string') {
+          patch.jiraSite = cleanSite(b.jiraSite);
+          if (b.jiraSite.trim() && !patch.jiraSite) return send(res, 400, { error: 'The Jira site should look like yourteam.atlassian.net.' });
+        }
+        if (typeof b.jiraProject === 'string') {
+          patch.jiraProject = cleanProject(b.jiraProject);
+          if (b.jiraProject.trim() && !patch.jiraProject) return send(res, 400, { error: 'The Jira project should be a key like ZQ, or a link to the project.' });
+        }
+        if (typeof b.jiraEmail === 'string') patch.jiraEmail = b.jiraEmail.trim().slice(0, 200);
+        if (typeof b.jiraToken === 'string' && b.jiraToken.trim()) patch.jiraToken = b.jiraToken.trim().slice(0, 500);
+        if (b.jiraToken === null) patch.jiraToken = '';
+        if (typeof b.jiraAutoHigh === 'boolean') patch.jiraAutoHigh = b.jiraAutoHigh;
+        return send(res, 200, shownSettings(saveConfig(patch)));
+      }
+      if (route === 'GET /jira') {
+        return send(res, 200, await testJira(reviews.cfg()));
       }
       if (route === 'GET /reviews' && parts.length === 2) return send(res, 200, reviews.list());
       if (route === 'POST /reviews' && parts.length === 2) {
@@ -253,8 +323,14 @@ export function createApp({ reviews = new Reviews(), port: getPort = () => serve
         if (req.method === 'POST' && parts[3] === 'cancel') return send(res, 200, { ok: reviews.cancel(id) });
         if (req.method === 'POST' && parts[3] === 'assign') {
           const b = await readBody(req);
-          const r = assignItem(id, b.index, typeof b.assignee === 'string' ? b.assignee : '', reviews.cfg());
-          return send(res, r.error ? 400 : 200, r.error ? r : r.result);
+          const r = await assignItem(id, b.index, typeof b.assignee === 'string' ? b.assignee : '', reviews.cfg());
+          return send(res, r.error ? 400 : 200, r.error ? r : { ...r.result, warning: r.warning || '' });
+        }
+        if (req.method === 'POST' && parts[3] === 'jira') {
+          const b = await readBody(req);
+          const indexes = Array.isArray(b.indexes) ? b.indexes.filter(Number.isInteger).slice(0, 200) : [];
+          const r = await createTickets(id, indexes, reviews.cfg());
+          return send(res, r.error ? 400 : 200, r.error ? r : { ...r.result, created: r.created, problems: r.problems });
         }
         if (req.method === 'GET' && parts[3] === 'events') {
           res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });

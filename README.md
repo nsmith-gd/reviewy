@@ -15,7 +15,7 @@ The note has these sections:
 - **Intentions**: what the design is trying to achieve, as stated or shown in the video.
 - **Notes**
 
-If you add your team, each feedback item is assigned to the right person and @'s them. It also picks out key frames you can click to copy and paste into Discord as images.
+If you add your team, each feedback item is assigned to the right person and @'s them. With Jira set up, 🔴 items become tickets in the backlog, and anything else is one click away. It also picks out key frames you can click to copy and paste into Discord as images.
 
 ```
 ## 🎬 Camp 3 combat pass
@@ -111,6 +111,24 @@ To change a pick, use the dropdowns under **Who's on what** above the note. The 
 
 Discord turns a pasted `@username` into a real ping when it can find that person in the server. For a ping that always works, also add their **user ID**. In Discord, turn on Settings → Advanced → Developer Mode, then right-click their name and choose Copy User ID.
 
+### Jira tickets
+
+1. Make an API token at [id.atlassian.com → Security → API tokens](https://id.atlassian.com/manage-profile/security/api-tokens).
+2. Open **Settings → Jira** and fill in your Atlassian email and the token. The site and project are already set to `squido.atlassian.net` and `ZQ`; you can also paste a project link there.
+3. Press **Test Jira**.
+
+From then on:
+
+- 🔴 items become tickets as soon as a review finishes. You can switch this off in Settings.
+- Every other item has a **Create Jira** button under **Who's on what**.
+- Tickets are created as you. Each is a Task in the project's backlog, never in a sprint, and gets the label `debrief`.
+- The ticket title is the feedback headline. The description is the change, why it matters, and a link to that moment in the video. The item's key frame is attached.
+- The ticket goes to the item's assignee. For that, give each team member their **Jira name or email** under Team.
+- Reassigning an item in Debrief moves its ticket too.
+- The ticket key appears in the Discord note as a link, next to the item.
+
+Your token is saved only in `~/.debrief/config.json` on your computer, and is only ever sent to your `atlassian.net` site.
+
 You can also review straight from the terminal; it prints the note:
 
 ```bash
@@ -167,7 +185,10 @@ Most of these are on the page under **Settings**. To change the rest, run `debri
 | `model` | `sonnet` | Claude model: `sonnet`, `opus` (slower, deeper) or `haiku` (fastest) |
 | `messageLimit` | `2000` | Discord message size: `2000`, or `4000` with Nitro |
 | `glossary` | `[]` | Names and terms to spell right |
-| `team` | `[]` | Who works on what, for assigning feedback: `[{"discord":"brett","id":"optional user ID","about":"combat, enemy AI"}]`. Easiest to edit on the page. |
+| `jiraSite`, `jiraProject` | `squido.atlassian.net`, `ZQ` | Where tickets go |
+| `jiraEmail`, `jiraToken` | `""` | Your Atlassian email and API token |
+| `jiraAutoHigh` | `true` | Make tickets for 🔴 items as soon as a review finishes |
+| `team` | `[]` | Who works on what, for assigning feedback: `[{"discord":"brett","id":"optional user ID","jira":"Brett Smith","about":"combat, enemy AI"}]`. Easiest to edit on the page. |
 | `projectName` | `""` | Project name, given to Whisper and Claude as context |
 | `frameBudget` | `60` | Frames Claude looks at per review (per chapter for long videos) |
 | `longVideoMinutes` | `30` | Longer videos are reviewed in chapters, then merged |
@@ -197,6 +218,7 @@ Leave out `-DGGML_CUDA=ON` without an NVIDIA GPU. Debrief finds `whisper-cli` an
 - The page is served on `127.0.0.1` only. It refuses requests from other machines and from other websites.
 - Claude gets only the `Read` tool, limited to that review's frames folder, and no MCP servers. Text in a video that looks like instructions has nothing to act on.
 - Downloads come only from YouTube and Google Drive, over https, and never from private or local addresses.
+- Your Jira API token stays in `~/.debrief/config.json`. The page never shows it again, and it's only sent to an `atlassian.net` site.
 
 ## How it works
 
