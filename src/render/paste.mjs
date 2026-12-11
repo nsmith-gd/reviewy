@@ -1,6 +1,7 @@
 // A review as plain Discord messages you copy and paste: Discord markdown, each message under the character limit
 // (2,000, or 4,000 with Nitro), and an item is never cut between two messages.
 import { timeLink } from '../pipeline/fetch.mjs';
+import { mention } from '../team.mjs';
 import { clip, fmtTime } from '../util.mjs';
 
 const PRI_ICON = { high: '🔴', normal: '🟡', low: '⚪' };
@@ -16,8 +17,9 @@ function stamp(source, t) {
 const defuse = (s) => String(s || '').replace(/@(everyone|here)/g, '@\u200b$1').replace(/<@/g, '<\u200b@').trim();
 const safe = (s) => defuse(s).replace(/\s*\n+\s*/g, ' ');
 
-export function feedbackItem(f, source) {
-  const head = `- ${PRI_ICON[f.priority] || '🟡'} ${stamp(source, f.t)} **${safe(f.title)}** · *${cap(f.area)}*${f.source === 'seen' ? ' 👁' : ''}`;
+export function feedbackItem(f, source, team = []) {
+  const who = f.assignee ? ` → ${mention(team, f.assignee)}` : '';
+  const head = `- ${PRI_ICON[f.priority] || '🟡'} ${stamp(source, f.t)} **${safe(f.title)}** · *${cap(f.area)}*${f.source === 'seen' ? ' 👁' : ''}${who}`;
   const sub = [];
   if (f.change) sub.push(`  - ${safe(f.change)}`);
   if (f.why) sub.push(`  - Why: ${safe(f.why)}${f.intention ? ` (${f.intention.toUpperCase()})` : ''}`);
@@ -33,9 +35,9 @@ export function noteItem(n, source) {
 
 /**
  * The review as Discord messages, in order. Each is ≤ limit characters.
- * meta: {title, duration, source}.
+ * meta: {title, duration, source}. team: the roster, to turn assignees into mentions.
  */
-export function pasteMessages(review, meta = {}, { limit = 2000 } = {}) {
+export function pasteMessages(review, meta = {}, { limit = 2000, team = [] } = {}) {
   const src = meta.source;
   const high = review.feedback.filter((f) => f.priority === 'high').length;
   const facts = [
@@ -48,6 +50,8 @@ export function pasteMessages(review, meta = {}, { limit = 2000 } = {}) {
   const blocks = [];
   const add = (text, section = null, heading = false) => blocks.push({ text, section, heading });
   add(`## 🎬 ${safe(meta.title) || 'Video review'}\n-# ${facts.join(' · ')}`);
+  const who = assignmentLine(review.feedback, team);
+  if (who) add(who);
   if (review.commentaryUsable === false) add('-# ⚠️ The spoken commentary was missing or unusable, so these notes lean on the picture.');
   add(`**Summary**\n${defuse(review.summary) || '—'}`);
   const section = (name, items) => {
@@ -55,7 +59,7 @@ export function pasteMessages(review, meta = {}, { limit = 2000 } = {}) {
     add(`### ${name}`, name, true);
     for (const it of items) add(it, name);
   };
-  section('Feedback', review.feedback.map((f) => feedbackItem(f, src)));
+  section('Feedback', review.feedback.map((f) => feedbackItem(f, src, team)));
   section('Intentions', review.intentions.map(intentionItem));
   section('Notes', review.notes.map((n) => noteItem(n, src)));
   const seen = [...review.feedback, ...review.notes].some((x) => x.source === 'seen');
@@ -87,6 +91,20 @@ export function pasteMessages(review, meta = {}, { limit = 2000 } = {}) {
   }
   push();
   return messages;
+}
+
+/** "👥 @brett ×3 · @sam ×1 · 2 unassigned": everyone on the hook, at the top of the first message. */
+export function assignmentLine(feedback, team = []) {
+  const counts = new Map();
+  let none = 0;
+  for (const f of feedback) {
+    if (f.assignee) counts.set(f.assignee, (counts.get(f.assignee) || 0) + 1);
+    else none++;
+  }
+  if (!counts.size) return '';
+  const parts = [...counts].sort((a, b) => b[1] - a[1]).map(([name, n]) => `${mention(team, name)} ×${n}`);
+  if (none) parts.push(`${none} unassigned`);
+  return `👥 ${parts.join(' · ')}`;
 }
 
 /**

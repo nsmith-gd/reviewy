@@ -24,6 +24,15 @@ if (schemaArg?.properties?.feedback) {
     ],
     notes: [{ t: 7, area: 'gameplay', text: 'Wave 1 spawn timing feels right.', source: 'said', frame: frames[0] || '' }],
   };
+  // With a team, assign the way a real run would: art to whoever does art, the rest to the first person, plus a
+  // name that isn't on the team (which must be dropped).
+  const who = schemaArg.properties.feedback.items.properties.assignee?.enum;
+  if (who) {
+    const art = who.find((n) => /art/i.test(n)) || '';
+    structured.feedback[0].assignee = who[0];
+    structured.feedback[1].assignee = art;
+    structured.feedback[2].assignee = 'not-on-team';
+  }
 } else if (schemaArg?.properties?.intentionMap) {
   structured = { summary: 'Merged summary.', intentions: [{ id: 'i1', t: 1, statement: 'Merged goal', source: 'said' }], intentionMap: [] };
 } else if (schemaArg?.properties?.tickets) {

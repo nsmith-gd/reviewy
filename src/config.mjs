@@ -10,6 +10,8 @@ export const DEFAULTS = {
   messageLimit: 2000,
   // Names and terms Whisper and Claude should spell right (characters, places, mechanics).
   glossary: [],
+  // Who works on what: [{discord: "brett", id: "optional Discord user ID", about: "combat, enemy AI, …"}].
+  team: [],
   projectName: '',
   departments: [],
   guidance: '',

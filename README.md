@@ -15,7 +15,7 @@ The note has these sections:
 - **Intentions**: what the design is trying to achieve, as stated or shown in the video.
 - **Notes**
 
-It also picks out key frames you can click to copy and paste into Discord as images.
+If you add your team, each feedback item is assigned to the right person and @'s them. It also picks out key frames you can click to copy and paste into Discord as images.
 
 ```
 ## 🎬 Camp 3 combat pass
@@ -92,6 +92,25 @@ When it finishes, press **Copy** and paste into Discord. Keep the terminal windo
 - **Recent reviews** keeps your last reviews for 14 days.
 - If anything isn't installed, the page says what's missing and the command to fix it.
 
+### Assigning feedback to people
+
+Open **Team** on the page and add each person:
+
+- their Discord username;
+- what they work on, in your own words, for example "combat, parry, enemy AI, weapon feel, balance". List anything that helps tell people apart.
+
+During each review, Claude assigns every feedback item to whoever's description fits it best. When nothing clearly fits, the item stays unassigned. The note then @'s each person on their items, with a line at the top showing who has how many:
+
+```
+👥 @brett ×3 · @sam_art ×2 · 1 unassigned
+…
+- 🔴 0:18 **Archers invisible against fog** · *Art* → @sam_art
+```
+
+To change a pick, use the dropdowns under **Who's on what** above the note. The note updates straight away; copy it after you're happy.
+
+Discord turns a pasted `@username` into a real ping when it can find that person in the server. For a ping that always works, also add their **user ID**. In Discord, turn on Settings → Advanced → Developer Mode, then right-click their name and choose Copy User ID.
+
 You can also review straight from the terminal; it prints the note:
 
 ```bash
@@ -148,6 +167,7 @@ Most of these are on the page under **Settings**. To change the rest, run `debri
 | `model` | `sonnet` | Claude model: `sonnet`, `opus` (slower, deeper) or `haiku` (fastest) |
 | `messageLimit` | `2000` | Discord message size: `2000`, or `4000` with Nitro |
 | `glossary` | `[]` | Names and terms to spell right |
+| `team` | `[]` | Who works on what, for assigning feedback: `[{"discord":"brett","id":"optional user ID","about":"combat, enemy AI"}]`. Easiest to edit on the page. |
 | `projectName` | `""` | Project name, given to Whisper and Claude as context |
 | `frameBudget` | `60` | Frames Claude looks at per review (per chapter for long videos) |
 | `longVideoMinutes` | `30` | Longer videos are reviewed in chapters, then merged |

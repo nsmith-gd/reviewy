@@ -1,5 +1,6 @@
 // review.md and transcript.txt (design §8, "files").
 import { timeLink } from '../pipeline/fetch.mjs';
+import { mention } from '../team.mjs';
 import { fmtTime } from '../util.mjs';
 
 const PRI_ICON = { high: '🔴', normal: '🟡', low: '⚪' };
@@ -20,7 +21,7 @@ export function transcriptFile(segments, { title = '', unreliable = false, issue
   return `${head}\n\n${body || '(no speech detected)'}\n`;
 }
 
-export function reviewMarkdown(review, meta = {}) {
+export function reviewMarkdown(review, meta = {}, { team = [] } = {}) {
   const src = meta.source;
   const lines = [];
   lines.push(`# Review · ${meta.title || 'video'}${meta.reviewer ? ` · ${meta.reviewer}` : ''}`);
@@ -36,7 +37,7 @@ export function reviewMarkdown(review, meta = {}) {
   lines.push('', '## Feedback', '');
   if (!review.feedback.length) lines.push('_None._');
   for (const f of review.feedback) {
-    lines.push(`- ${PRI_ICON[f.priority]} **${f.priority}** ${stamp(src, f.t)} **[${f.area}]** **${f.title}**${f.source === 'seen' ? ' _(seen, not said)_' : ''}`);
+    lines.push(`- ${PRI_ICON[f.priority]} **${f.priority}** ${stamp(src, f.t)} **[${f.area}]** **${f.title}**${f.assignee ? ` → ${mention(team, f.assignee)}` : ''}${f.source === 'seen' ? ' _(seen, not said)_' : ''}`);
     if (f.change) lines.push(`  - Change: ${f.change}`);
     if (f.why) lines.push(`  - Why: ${f.why}`);
     if (f.intention) lines.push(`  - Supports ${f.intention}`);

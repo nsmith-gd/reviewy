@@ -9,6 +9,7 @@ import { MERGE_SCHEMA, mergePrompt, reviewPrompt } from './prompt.mjs';
 import { DEFAULT_DEPARTMENTS, fixTimes, normalizeReview, reviewJsonSchema } from './schema.mjs';
 import { locateWhisper, transcribe, whisperPrompt } from './whisper.mjs';
 import { reviewMarkdown, transcriptFile } from '../render/markdown.mjs';
+import { normalizeTeam } from '../team.mjs';
 import { debriefHome } from '../util.mjs';
 
 export function cacheRoot(cfg = {}) {
@@ -50,6 +51,7 @@ export async function reviewOne(job, { cfg = {}, progress = () => {}, signal } =
   const project = job.project || {};
   const departments = project.departments?.length ? project.departments : DEFAULT_DEPARTMENTS;
   const wantFrames = job.frames !== false;
+  const team = normalizeTeam(project.team);
 
   let info;
   let title = '';
@@ -130,7 +132,7 @@ export async function reviewOne(job, { cfg = {}, progress = () => {}, signal } =
   const chapters = longVideo(duration, cfg) ? splitChapters(duration, segments, { targetLen: cfg.chapterLength || 15 * 60 }) : [{ start: 0, end: duration }];
   const frameNames = new Set(frames.map((f) => f.name));
   const model = job.model || cfg.model || 'sonnet';
-  const base = { context: job.context, project, departments, framesDir, duration, title, unreliable: tx.unreliable, transcriptIssue: tx.issue, reviewer: job.reviewer };
+  const base = { context: job.context, project: { ...project, team }, departments, framesDir, duration, title, unreliable: tx.unreliable, transcriptIssue: tx.issue, reviewer: job.reviewer };
   let review;
   let runInfo;
   const reviewRange = async (range, label) => {
@@ -138,7 +140,7 @@ export async function reviewOne(job, { cfg = {}, progress = () => {}, signal } =
     const segs = segmentsIn(segments, range);
     const res = await runClaude({
       prompt: reviewPrompt({ ...base, segments: chapters.length > 1 ? segs : segments, frames: fr, range: chapters.length > 1 ? range : null }),
-      schema: reviewJsonSchema(departments, { frames: fr.length > 0 }),
+      schema: reviewJsonSchema(departments, { frames: fr.length > 0, team }),
       tools: fr.length ? ['Read'] : [],
       addDirs: fr.length ? [framesDir] : [],
       cwd: dir,
@@ -153,7 +155,7 @@ export async function reviewOne(job, { cfg = {}, progress = () => {}, signal } =
       },
     });
     runInfo = res;
-    return normalizeReview(res.structured, { departments, frameNames, duration });
+    return normalizeReview(res.structured, { departments, frameNames, duration, team });
   };
 
   if (chapters.length === 1) {
@@ -168,7 +170,7 @@ export async function reviewOne(job, { cfg = {}, progress = () => {}, signal } =
     }
     progress('reviewing', { text: 'Merging chapters', pct: chapters.length / (chapters.length + 1) });
     const merged = await runClaude({ prompt: mergePrompt({ chapters: parts, context: job.context, title }), schema: MERGE_SCHEMA, tools: [], cwd: dir, model, cfg, signal });
-    review = normalizeReview(combineChapters(parts, merged.structured), { departments, frameNames, duration });
+    review = normalizeReview(combineChapters(parts, merged.structured), { departments, frameNames, duration, team });
   }
 
   // 8. Snap item times to their frames.
@@ -196,7 +198,7 @@ export async function reviewOne(job, { cfg = {}, progress = () => {}, signal } =
   writeJson(join(dir, 'review.json'), review);
   writeJson(join(dir, 'meta.json'), meta);
   const transcript = transcriptFile(segments, { title, unreliable: tx.unreliable, issue: tx.issue });
-  const markdown = reviewMarkdown(review, meta);
+  const markdown = reviewMarkdown(review, meta, { team });
   writeFileSync(join(dir, 'transcript.txt'), transcript);
   writeFileSync(join(dir, 'review.md'), markdown);
 

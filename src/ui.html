@@ -63,6 +63,15 @@
   .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
   .toast.show { opacity: 1; }
   .hidden { display: none !important; }
+  .mention { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); border-radius: 3px; padding: 0 2px; font-weight: 500; }
+  .member { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .member textarea { grid-column: 1 / -1; min-height: 56px; }
+  .member .remove { align-self: start; }
+  @media (max-width: 560px) { .member { grid-template-columns: 1fr auto; } .member .id { grid-column: 1 / 2; grid-row: 2; } }
+  .assign { display: flex; gap: 10px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); }
+  .assign .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .assign .t { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .assign select { width: auto; min-width: 140px; padding: 5px 8px; }
   .note { background: var(--panel-2); border-left: 3px solid var(--warn); padding: 8px 12px; border-radius: 4px; margin-bottom: 12px; font-size: 14px; }
 </style>
 </head>
@@ -106,6 +115,10 @@
   </section>
 
   <section id="result" class="hidden">
+    <div class="panel" id="assignPanel">
+      <h2>Who's on what <span class="hint">(Claude's picks. Change any, and the note updates.)</span></h2>
+      <div id="assignList"></div>
+    </div>
     <div class="panel">
       <div class="row" style="justify-content: space-between; margin-bottom: 10px">
         <h2 id="resTitle" style="margin:0">Discord note</h2>
@@ -121,6 +134,18 @@
     <div class="panel">
       <details><summary>Transcript</summary><pre id="transcript" style="white-space: pre-wrap; font-size: 13px"></pre></details>
     </div>
+  </section>
+
+  <section class="panel">
+    <details id="teamBox">
+      <summary id="teamSummary">Team</summary>
+      <p class="hint" style="margin: 10px 0 0">Add each person's Discord username and what they work on. Claude assigns each piece of feedback to whoever it fits, and the note @'s them. For a ping that always works, also add their user ID: in Discord, turn on Settings → Advanced → Developer Mode, then right-click their name → Copy User ID.</p>
+      <div id="members"></div>
+      <div class="row" style="margin-top: 12px">
+        <button class="small" id="addMember">Add person</button>
+        <button class="small primary" id="saveTeam">Save team</button>
+      </div>
+    </details>
   </section>
 
   <section class="panel">
@@ -164,6 +189,8 @@ let current = null;
 let source = null;
 let messages = [];
 let showRaw = false;
+let team = [];
+let result = null;
 
 /** Just enough of Discord's markdown to preview what the note will look like once posted. */
 function discordPreview(md) {
@@ -172,6 +199,8 @@ function discordPreview(md) {
     .replace(/`([^`]+)`/g, '<code>$1</code>')
     .replace(/\[([^\]]+)\]\(&lt;(https?:\/\/[^\s]+?)&gt;\)/g, (m, a, u) => `<a href="${u}" target="_blank" rel="noopener">${a}</a>`)
     .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (m, a, u) => `<a href="${u}" target="_blank" rel="noopener">${a}</a>`)
+    .replace(/&lt;@(\d{17,20})&gt;/g, (m, id) => `<span class="mention">@${esc(team.find((x) => x.id === id)?.discord || id)}</span>`)
+    .replace(/(^|[\s(])@([\w.]{2,32})/g, (m, pre, name) => `${pre}<span class="mention">@${name}</span>`)
     .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
     .replace(/\*([^*]+)\*/g, '<i>$1</i>');
   return md.split('\n').map((line) => {
@@ -246,8 +275,32 @@ async function loadChecks(fresh) {
   } catch {}
 }
 
+function memberRow(m = {}) {
+  const el = document.createElement('div');
+  el.className = 'member';
+  el.innerHTML = `<input type="text" class="discord" placeholder="Discord username, e.g. brett">
+    <input type="text" class="id" placeholder="User ID (optional)" inputmode="numeric">
+    <button class="small remove" title="Remove">Remove</button>
+    <textarea class="about" placeholder="What they work on, e.g. combat, enemy AI, hit reactions, weapon feel, balance"></textarea>`;
+  el.querySelector('.discord').value = m.discord || '';
+  el.querySelector('.id').value = m.id || '';
+  el.querySelector('.about').value = m.about || '';
+  el.querySelector('.remove').onclick = () => el.remove();
+  $('members').append(el);
+  return el;
+}
+
+function showTeam(list) {
+  team = list || [];
+  $('members').innerHTML = '';
+  for (const m of team) memberRow(m);
+  if (!team.length) memberRow();
+  $('teamSummary').textContent = team.length ? `Team (${team.length} ${team.length === 1 ? 'person' : 'people'})` : 'Team';
+}
+
 async function loadSettings() {
   const s = await api('settings');
+  showTeam(s.team);
   $('glossary').value = (s.glossary || []).join(', ');
   $('projectName').value = s.projectName || '';
   $('model').value = s.model || 'sonnet';
@@ -297,8 +350,50 @@ function showJob(s) {
   }
 }
 
+function showAssignments(r) {
+  const box = $('assignList');
+  box.innerHTML = '';
+  const names = r.team.map((m) => m.discord);
+  if (!r.feedback.length) {
+    box.innerHTML = '<p class="hint">No feedback items in this review.</p>';
+    return;
+  }
+  if (!names.length && !r.feedback.some((f) => f.assignee)) {
+    box.innerHTML = '<p class="hint">Add your team under <b>Team</b> below, and feedback gets assigned to people and @\'d automatically.</p>';
+    return;
+  }
+  const ICON = { high: '🔴', normal: '🟡', low: '⚪' };
+  for (const f of r.feedback) {
+    const row = document.createElement('div');
+    row.className = 'assign';
+    row.innerHTML = '<span></span><span class="t"></span><span class="what"></span><select></select>';
+    row.children[0].textContent = ICON[f.priority] || '🟡';
+    row.children[1].textContent = `${Math.floor(f.t / 60)}:${String(Math.floor(f.t % 60)).padStart(2, '0')}`;
+    row.children[2].textContent = f.title;
+    row.children[2].title = f.title;
+    const sel = row.querySelector('select');
+    const opts = ['', ...names];
+    if (f.assignee && !names.includes(f.assignee)) opts.push(f.assignee);
+    for (const n of opts) sel.add(new Option(n ? `@${n}` : 'Unassigned', n));
+    sel.value = f.assignee;
+    sel.onchange = async () => {
+      try {
+        showResult(await api(`reviews/${current}/assign`, { index: f.index, assignee: sel.value }));
+        toast(sel.value ? `Assigned to @${sel.value}` : 'Unassigned');
+      } catch (err) {
+        toast(err.message);
+        sel.value = f.assignee;
+      }
+    };
+    box.append(row);
+  }
+}
+
 function showResult(r) {
+  result = r;
+  team = r.team;
   messages = r.messages;
+  showAssignments(r);
   $('result').classList.remove('hidden');
   $('resTitle').textContent = messages.length > 1 ? `Discord note (${messages.length} messages, paste them in order)` : 'Discord note';
   const notes = [];
@@ -388,6 +483,20 @@ $('rawToggle').onclick = () => {
   document.querySelectorAll('#msgs pre, #msgs .preview').forEach((el) => el.classList.toggle('hidden'));
 };
 $('recheck').onclick = () => loadChecks(true);
+$('addMember').onclick = () => memberRow().querySelector('.discord').focus();
+$('saveTeam').onclick = async () => {
+  const list = [...document.querySelectorAll('#members .member')].map((el) => ({
+    discord: el.querySelector('.discord').value,
+    id: el.querySelector('.id').value,
+    about: el.querySelector('.about').value,
+  }));
+  const bad = list.find((m) => m.id.trim() && !/^\d{17,20}$/.test(m.id.trim()));
+  if (bad) return toast(`${bad.discord || 'That'} user ID should be a long number`);
+  const s = await api('settings', { team: list });
+  showTeam(s.team);
+  toast('Team saved. New reviews will use it.');
+  if (current && result) follow(current);
+};
 $('save').onclick = async () => {
   await api('settings', {
     glossary: $('glossary').value.split(',').map((x) => x.trim()).filter(Boolean),
