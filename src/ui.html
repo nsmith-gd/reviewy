@@ -22,7 +22,7 @@
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
   label { display: block; font-weight: 600; font-size: 13px; margin: 0 0 6px; }
   .hint { color: var(--muted); font-weight: 400; }
-  input[type=text], textarea, select { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: inherit; }
+  input[type=text], input[type=password], textarea, select { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: inherit; }
   textarea { min-height: 64px; resize: vertical; }
   input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -64,10 +64,14 @@
   .toast.show { opacity: 1; }
   .hidden { display: none !important; }
   .mention { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); border-radius: 3px; padding: 0 2px; font-weight: 500; }
-  .member { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .member { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line); }
   .member textarea { grid-column: 1 / -1; min-height: 56px; }
   .member .remove { align-self: start; }
-  @media (max-width: 560px) { .member { grid-template-columns: 1fr auto; } .member .id { grid-column: 1 / 2; grid-row: 2; } }
+  @media (max-width: 640px) { .member { grid-template-columns: 1fr auto; } .member .id, .member .jira { grid-column: 1 / 2; } }
+  .ticket { min-width: 96px; text-align: right; font-size: 13px; white-space: nowrap; }
+  .ticket a { color: var(--accent); font-weight: 600; text-decoration: none; }
+  .ticket .warn, .ticket .bad { cursor: help; margin-left: 4px; }
+  .jira-status { font-size: 13px; margin-left: 8px; }
   .assign { display: flex; gap: 10px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); }
   .assign .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .assign .t { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -116,7 +120,7 @@
 
   <section id="result" class="hidden">
     <div class="panel" id="assignPanel">
-      <h2>Who's on what <span class="hint">(Claude's picks. Change any, and the note updates.)</span></h2>
+      <h2>Who's on what <span class="hint">(Claude's picks. Change any, and the note and its Jira ticket follow.)</span></h2>
       <div id="assignList"></div>
     </div>
     <div class="panel">
@@ -170,7 +174,22 @@
             <select id="limit"><option value="2000">2,000 characters</option><option value="4000">4,000 (Nitro)</option></select>
           </div>
         </div>
-        <button class="small" id="save">Save settings</button>
+        <h3 style="font-size: 14px; margin: 18px 0 4px">Jira</h3>
+        <p class="hint" style="margin: 0 0 10px">Tickets are created as you, as Tasks in the project's backlog. Make an API token at <a href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank" rel="noopener">id.atlassian.com → Security → API tokens</a>. It's saved only on this computer.</p>
+        <div class="row field">
+          <div style="flex:1; min-width: 180px"><label for="jiraSite">Site</label><input type="text" id="jiraSite" placeholder="squido.atlassian.net"></div>
+          <div style="flex:1; min-width: 120px"><label for="jiraProject">Project key or link</label><input type="text" id="jiraProject" placeholder="ZQ"></div>
+        </div>
+        <div class="row field">
+          <div style="flex:1; min-width: 180px"><label for="jiraEmail">Your Atlassian email</label><input type="text" id="jiraEmail" autocomplete="off"></div>
+          <div style="flex:1; min-width: 180px"><label for="jiraToken">API token</label><input type="password" id="jiraToken" autocomplete="off"></div>
+        </div>
+        <div class="field"><label style="font-weight: 400"><input type="checkbox" id="jiraAutoHigh"> Create tickets for 🔴 items as soon as a review finishes</label></div>
+        <div class="row">
+          <button class="small primary" id="save">Save settings</button>
+          <button class="small" id="jiraTest">Test Jira</button>
+          <span class="jira-status" id="jiraStatus"></span>
+        </div>
       </div>
     </details>
   </section>
@@ -280,10 +299,12 @@ function memberRow(m = {}) {
   el.className = 'member';
   el.innerHTML = `<input type="text" class="discord" placeholder="Discord username, e.g. brett">
     <input type="text" class="id" placeholder="User ID (optional)" inputmode="numeric">
+    <input type="text" class="jira" placeholder="Jira name or email (optional)">
     <button class="small remove" title="Remove">Remove</button>
     <textarea class="about" placeholder="What they work on, e.g. combat, enemy AI, hit reactions, weapon feel, balance"></textarea>`;
   el.querySelector('.discord').value = m.discord || '';
   el.querySelector('.id').value = m.id || '';
+  el.querySelector('.jira').value = m.jira || '';
   el.querySelector('.about').value = m.about || '';
   el.querySelector('.remove').onclick = () => el.remove();
   $('members').append(el);
@@ -305,6 +326,12 @@ async function loadSettings() {
   $('projectName').value = s.projectName || '';
   $('model').value = s.model || 'sonnet';
   $('limit').value = String(s.messageLimit || 2000);
+  $('jiraSite').value = s.jiraSite || '';
+  $('jiraProject').value = s.jiraProject || '';
+  $('jiraEmail').value = s.jiraEmail || '';
+  $('jiraToken').value = '';
+  $('jiraToken').placeholder = s.jiraTokenSet ? 'Saved. Paste a new one to replace it.' : 'Paste your API token';
+  $('jiraAutoHigh').checked = s.jiraAutoHigh !== false;
 }
 
 async function loadRecent() {
@@ -350,6 +377,48 @@ function showJob(s) {
   }
 }
 
+function ticketCell(cell, f, r) {
+  cell.innerHTML = '';
+  if (f.jira?.key) {
+    const a = document.createElement('a');
+    a.href = f.jira.url;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.textContent = f.jira.key;
+    cell.append(a);
+    if (f.jira.warning) {
+      const w = document.createElement('span');
+      w.className = 'warn';
+      w.textContent = '!';
+      w.title = f.jira.warning;
+      cell.append(w);
+    }
+    return;
+  }
+  const b = document.createElement('button');
+  b.className = 'small';
+  b.textContent = f.jiraError ? 'Retry Jira' : 'Create Jira';
+  if (f.jiraError) b.title = f.jiraError;
+  if (!r.jira) {
+    b.disabled = true;
+    b.title = 'Set up Jira under Settings first';
+  }
+  b.onclick = async () => {
+    b.disabled = true;
+    b.textContent = 'Creating…';
+    try {
+      const res = await api(`reviews/${current}/jira`, { indexes: [f.index] });
+      showResult(res);
+      toast(res.problems.length ? res.problems[0] : `Created ${res.created[0]}`);
+    } catch (err) {
+      toast(err.message);
+      b.disabled = false;
+      b.textContent = 'Create Jira';
+    }
+  };
+  cell.append(b);
+}
+
 function showAssignments(r) {
   const box = $('assignList');
   box.innerHTML = '';
@@ -358,15 +427,15 @@ function showAssignments(r) {
     box.innerHTML = '<p class="hint">No feedback items in this review.</p>';
     return;
   }
-  if (!names.length && !r.feedback.some((f) => f.assignee)) {
-    box.innerHTML = '<p class="hint">Add your team under <b>Team</b> below, and feedback gets assigned to people and @\'d automatically.</p>';
+  if (!names.length && !r.feedback.some((f) => f.assignee) && !r.jira) {
+    box.innerHTML = '<p class="hint">Add your team under <b>Team</b> below, and feedback gets assigned to people and @\'d automatically. Set up Jira under <b>Settings</b> to turn feedback into tickets.</p>';
     return;
   }
   const ICON = { high: '🔴', normal: '🟡', low: '⚪' };
   for (const f of r.feedback) {
     const row = document.createElement('div');
     row.className = 'assign';
-    row.innerHTML = '<span></span><span class="t"></span><span class="what"></span><select></select>';
+    row.innerHTML = '<span></span><span class="t"></span><span class="what"></span><select></select><span class="ticket"></span>';
     row.children[0].textContent = ICON[f.priority] || '🟡';
     row.children[1].textContent = `${Math.floor(f.t / 60)}:${String(Math.floor(f.t % 60)).padStart(2, '0')}`;
     row.children[2].textContent = f.title;
@@ -376,10 +445,12 @@ function showAssignments(r) {
     if (f.assignee && !names.includes(f.assignee)) opts.push(f.assignee);
     for (const n of opts) sel.add(new Option(n ? `@${n}` : 'Unassigned', n));
     sel.value = f.assignee;
+    ticketCell(row.querySelector('.ticket'), f, r);
     sel.onchange = async () => {
       try {
-        showResult(await api(`reviews/${current}/assign`, { index: f.index, assignee: sel.value }));
-        toast(sel.value ? `Assigned to @${sel.value}` : 'Unassigned');
+        const res = await api(`reviews/${current}/assign`, { index: f.index, assignee: sel.value });
+        showResult(res);
+        toast(res.warning || (sel.value ? `Assigned to @${sel.value}${f.jira ? ` (and ${f.jira.key})` : ''}` : 'Unassigned'));
       } catch (err) {
         toast(err.message);
         sel.value = f.assignee;
@@ -488,6 +559,7 @@ $('saveTeam').onclick = async () => {
   const list = [...document.querySelectorAll('#members .member')].map((el) => ({
     discord: el.querySelector('.discord').value,
     id: el.querySelector('.id').value,
+    jira: el.querySelector('.jira').value,
     about: el.querySelector('.about').value,
   }));
   const bad = list.find((m) => m.id.trim() && !/^\d{17,20}$/.test(m.id.trim()));
@@ -497,13 +569,40 @@ $('saveTeam').onclick = async () => {
   toast('Team saved. New reviews will use it.');
   if (current && result) follow(current);
 };
-$('save').onclick = async () => {
+async function saveSettings() {
   await api('settings', {
     glossary: $('glossary').value.split(',').map((x) => x.trim()).filter(Boolean),
     projectName: $('projectName').value,
     model: $('model').value,
     messageLimit: Number($('limit').value),
+    jiraSite: $('jiraSite').value,
+    jiraProject: $('jiraProject').value,
+    jiraEmail: $('jiraEmail').value,
+    jiraToken: $('jiraToken').value,
+    jiraAutoHigh: $('jiraAutoHigh').checked,
   });
+  await loadSettings();
+}
+$('jiraTest').onclick = async () => {
+  $('jiraStatus').className = 'jira-status';
+  $('jiraStatus').textContent = 'Checking…';
+  try {
+    await saveSettings();
+    const r = await api('jira');
+    $('jiraStatus').className = `jira-status ${r.ok ? 'ok' : 'bad'}`;
+    $('jiraStatus').textContent = r.ok ? r.text : r.error;
+    if (r.ok && current && result) follow(current);
+  } catch (err) {
+    $('jiraStatus').className = 'jira-status bad';
+    $('jiraStatus').textContent = err.message;
+  }
+};
+$('save').onclick = async () => {
+  try {
+    await saveSettings();
+  } catch (err) {
+    return toast(err.message);
+  }
   toast('Saved');
   if (current) follow(current);
 };

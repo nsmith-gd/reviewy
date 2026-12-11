@@ -19,7 +19,8 @@ const safe = (s) => defuse(s).replace(/\s*\n+\s*/g, ' ');
 
 export function feedbackItem(f, source, team = []) {
   const who = f.assignee ? ` → ${mention(team, f.assignee)}` : '';
-  const head = `- ${PRI_ICON[f.priority] || '🟡'} ${stamp(source, f.t)} **${safe(f.title)}** · *${cap(f.area)}*${f.source === 'seen' ? ' 👁' : ''}${who}`;
+  const ticket = f.jira?.key ? ` · [${f.jira.key}](<${f.jira.url}>)` : '';
+  const head = `- ${PRI_ICON[f.priority] || '🟡'} ${stamp(source, f.t)} **${safe(f.title)}** · *${cap(f.area)}*${f.source === 'seen' ? ' 👁' : ''}${who}${ticket}`;
   const sub = [];
   if (f.change) sub.push(`  - ${safe(f.change)}`);
   if (f.why) sub.push(`  - Why: ${safe(f.why)}${f.intention ? ` (${f.intention.toUpperCase()})` : ''}`);

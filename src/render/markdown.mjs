@@ -37,7 +37,7 @@ export function reviewMarkdown(review, meta = {}, { team = [] } = {}) {
   lines.push('', '## Feedback', '');
   if (!review.feedback.length) lines.push('_None._');
   for (const f of review.feedback) {
-    lines.push(`- ${PRI_ICON[f.priority]} **${f.priority}** ${stamp(src, f.t)} **[${f.area}]** **${f.title}**${f.assignee ? ` → ${mention(team, f.assignee)}` : ''}${f.source === 'seen' ? ' _(seen, not said)_' : ''}`);
+    lines.push(`- ${PRI_ICON[f.priority]} **${f.priority}** ${stamp(src, f.t)} **[${f.area}]** **${f.title}**${f.assignee ? ` → ${mention(team, f.assignee)}` : ''}${f.jira?.key ? ` · [${f.jira.key}](${f.jira.url})` : ''}${f.source === 'seen' ? ' _(seen, not said)_' : ''}`);
     if (f.change) lines.push(`  - Change: ${f.change}`);
     if (f.why) lines.push(`  - Why: ${f.why}`);
     if (f.intention) lines.push(`  - Supports ${f.intention}`);

@@ -1,5 +1,5 @@
 // The team roster: who works on what, so Claude can assign each feedback item and the Discord note can @ them.
-// Each member: {discord: username, id?: Discord user ID, about: free text on what they work on}.
+// Each member: {discord: username, id?: Discord user ID, jira?: Jira name or email, about: what they work on}.
 
 const SNOWFLAKE = /^\d{17,20}$/;
 
@@ -13,7 +13,8 @@ export function normalizeTeam(list) {
     if (!discord || seen.has(discord.toLowerCase())) continue;
     seen.add(discord.toLowerCase());
     const id = String(m.id || '').trim();
-    out.push({ discord, ...(SNOWFLAKE.test(id) ? { id } : {}), about: String(m.about || '').trim().slice(0, 1500) });
+    const jira = String(m.jira || '').trim().slice(0, 120);
+    out.push({ discord, ...(SNOWFLAKE.test(id) ? { id } : {}), ...(jira ? { jira } : {}), about: String(m.about || '').trim().slice(0, 1500) });
     if (out.length >= 50) break;
   }
   return out;
